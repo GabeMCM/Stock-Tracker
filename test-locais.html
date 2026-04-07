@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <title>Teste Simples - Organização de Locais 📍</title>
+    <style>
+        body { font-family: sans-serif; padding: 2rem; max-width: 600px; margin: auto; }
+        .box { border: 1px solid #ccc; padding: 20px; border-radius: 8px; background: #fafafa; }
+        button { padding: 10px 15px; cursor: pointer; background: #6f42c1; color: white; border: none; border-radius: 4px; margin-top: 15px; font-weight: bold;}
+        button:hover { background: #5a32a3; }
+        #resultado { margin-top: 20px; padding: 15px; border-radius: 4px; display: none; line-height: 1.6;}
+        .success { background: #d4edda; color: #155724; border: 1px solid #c3e6cb; }
+        .error { background: #f8d7da; color: #721c24; border: 1px solid #f5c6cb; }
+        code { background: #eee; padding: 2px 6px; border-radius: 4px; }
+    </style>
+</head>
+<body>
+
+    <h2>Testador Rota - Amarração de Locais (Seriais) 📍</h2>
+    <div class="box">
+        <p>Selecione seu CSV contendo apenas as amarrações finais. Lembre-se, as colunas devem conter <b>MATERIAL</b>, <b>CODIGO</b> e <b>LOCAL</b>.</p>
+        <p><small style="color: grey;">Se o Sistema não encontrar o CODIGO na tabela de Estoque Ativo, a linha será sumariamente descartada para não sujar o acervo com itens fantasmas.</small></p>
+
+        <form id="uploadForm">
+            <input type="file" id="fileInput" name="file" accept=".csv, .txt" required>
+            <br>
+            <button type="submit">Transferir para Prateleiras (API)</button>
+        </form>
+    </div>
+
+    <div id="resultado"></div>
+
+    <script>
+        document.getElementById('uploadForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            
+            const fileInput = document.getElementById('fileInput');
+            const file = fileInput.files[0];
+
+            if (!file) return;
+
+            const formData = new FormData();
+            formData.append('file', file);
+
+            const resultadoDiv = document.getElementById('resultado');
+            resultadoDiv.style.display = 'block';
+            resultadoDiv.textContent = 'Processando arquivo organizacional (Isto pode levar alguns segundos)...';
+            resultadoDiv.className = '';
+
+            try {
+                const response = await fetch('http://localhost:2458/api/registros/estoque/importar-locais', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const data = await response.json();
+
+                if (response.ok) {
+                    resultadoDiv.className = 'success';
+                    resultadoDiv.innerHTML = `
+                        <b>✅ ${data.message}</b><br><hr>
+                        📊 <b>Log Auditado de Organização:</b><br>
+                        - Locais INÉDITOS formados na base de Prateleiras: <b>${data.relatorio.locaisCriados}</b><br>
+                        - Seriais amarrados nos seus respectivos locais com sucesso: <b>${data.relatorio.atualizados}</b><br>
+                        - Itens descartados porque não existiam no painel Ativo: <b>${data.relatorio.ignorados}</b><br>
+                        - Itens descartados pois o MATERIAL bateu de frente com o que tem armazenado (Divergência Crítica): <b>${data.relatorio.preRequisitosFalhos}</b>
+                    `;
+                } else {
+                    resultadoDiv.className = 'error';
+                    resultadoDiv.innerHTML = `<b>❌ Erro Retornado pelo Sistema:</b> ${data.erro}`;
+                }
+            } catch (err) {
+                resultadoDiv.className = 'error';
+                resultadoDiv.innerHTML = `<b>❌ Falha Crítica:</b> ${err.message} <br>O Servidor reiniciou ou está desligado?`;
+            }
+        });
+    </script>
+</body>
+</html>

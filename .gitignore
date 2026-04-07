@@ -1,0 +1,27 @@
+# Dependências
+node_modules/
+frontend/node_modules/
+
+# Compilação
+dist/
+build/
+frontend/dist/
+
+# Bancos de Dados e Ambientes
+.env
+*.db
+*.sqlite
+estoque.db
+estoque.db-journal
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Editores / SO
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

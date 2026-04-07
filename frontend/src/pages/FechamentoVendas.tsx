@@ -1,0 +1,1 @@
+﻿export const FechamentoVendas = () => { return <div><h1 style={{ fontSize: '1.8rem', fontWeight: 600 }}>FechamentoVendas</h1><p style={{ color: 'gray', marginTop: '10px' }}>Página em desenvolvimento...</p></div>; };
