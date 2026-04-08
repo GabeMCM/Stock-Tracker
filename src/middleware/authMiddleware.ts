@@ -19,7 +19,7 @@ export const checkPermission = (permissaoNecessaria: string) => {
         SELECT c.permissoes 
         FROM tb_colaboradores col 
         JOIN tb_cargos c ON col.cargo_id = c.id 
-        WHERE col.id = ?
+        WHERE col.id = ? AND col.ativo = 1
       `).get(userId) as { permissoes: string } | undefined;
 
       if (!user) {

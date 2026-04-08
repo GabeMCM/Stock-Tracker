@@ -26,7 +26,9 @@ export const SYSTEM_FEATURES: Feature[] = [
   // Operações
   { id: 'vendas_lote', label: 'Fechamento de Vendas', descricao: 'Lançar vendas em massa por lista de seriais.', categoria: 'Operações' },
   { id: 'conferencia_divergencia', label: 'Conferência de Estoque', descricao: 'Comparar sistema interno com relatório externo.', categoria: 'Operações' },
+  { id: 'conferencia_manual', label: 'Inventário Manual (Bipagem)', descricao: 'Bipar itens físicos para auditoria e regularização de sobras.', categoria: 'Operações' },
   { id: 'organizacao_lote', label: 'Organização em Lote', descricao: 'Alterar localização de múltiplos itens simultaneamente.', categoria: 'Operações' },
+  { id: 'regularizacao_fila', label: 'Fila de Regularização', descricao: 'Gerenciar e cadastrar itens identificados como sobras em auditorias.', categoria: 'Operações' },
   
   // Acervo
   { id: 'estoque_busca', label: 'Busca de Estoque', descricao: 'Consultar estoque físico em tempo real.', categoria: 'Acervo' },

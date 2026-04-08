@@ -3,6 +3,7 @@ import { SQLiteBaseAdapter } from '../adapters/SQLiteBaseAdapter';
 import { IMaterial, ILocalArmazenamento, ITipoMaterial, ICargo, IColaborador, IStatusItem } from '../domain/entities';
 import bcrypt from 'bcrypt';
 import { checkPermission } from '../middleware/authMiddleware';
+import { uppercaseMiddleware } from '../middleware/uppercaseMiddleware';
 
 import multer from 'multer';
 import { ImportacaoCSVService } from '../domain/services/ImportacaoCSVService';
@@ -11,6 +12,9 @@ const upload = multer({ storage: multer.memoryStorage() });
 const importacaoCSV = new ImportacaoCSVService();
 
 const router = Router();
+
+// Aplicar normalização UPPERCASE em todas as entradas de dados (exceto senhas, tratadas no middleware)
+router.use(uppercaseMiddleware);
 
 // Adapters unificados para as entidades de Domínio Livres
 const MateriaisRepo = new SQLiteBaseAdapter<IMaterial>('tb_materiais');
@@ -44,7 +48,8 @@ const ColaboradoresRepo = new SQLiteBaseAdapter<IColaborador>('tb_colaboradores'
  */
 router.get('/materiais', async (req: Request, res: Response) => {
     try {
-        const data = await MateriaisRepo.findAll();
+        // Ordenado por descrição para facilitar busca visual (A-Z)
+        const data = await MateriaisRepo.findAll('descricao ASC');
         res.json(data);
     } catch (err: any) { res.status(500).json({ erro: err.message }) }
 });
@@ -89,7 +94,7 @@ router.post('/materiais', checkPermission('cadastros_sistema'), async (req: Requ
  *         description: Lista de Locais retornada via SQLite
  */
 router.get('/locais', async (req: Request, res: Response) => {
-    try { res.json(await LocaisRepo.findAll()); }
+    try { res.json(await LocaisRepo.findAll('nome ASC')); }
     catch (err: any) { res.status(500).json({ erro: err.message }) }
 });
 
@@ -210,7 +215,7 @@ router.post('/locais', checkPermission('cadastros_sistema'), async (req: Request
  *         description: Array de tipos de material
  */
 router.get('/tipos-materiais', async (req: Request, res: Response) => {
-    try { res.json(await TiposRepo.findAll()); }
+    try { res.json(await TiposRepo.findAll('nome ASC')); }
     catch (err: any) { res.status(500).json({ erro: err.message }) }
 });
 
@@ -360,7 +365,7 @@ router.post('/cargos', async (req: Request, res: Response) => {
  *       201:
  *         description: Relatório da importação e sucesso.
  */
-router.post('/importar/materiais', upload.single('file'), async (req: Request, res: Response) => {
+router.post('/importar/materiais', checkPermission('cadastros_sistema'), upload.single('file'), async (req: Request, res: Response) => {
     try {
         if (!req.file) throw new Error("Nenhum arquivo CSV anexado na requisição.");
         const relatorio = await importacaoCSV.importarMateriaisCsv(req.file.buffer);
@@ -410,7 +415,7 @@ router.delete('/cargos/:id', checkPermission('cadastros_sistema'), async (req: R
 
 // ── PUT (UPDATE) ROUTES ─────────────────────────────────────
 // Tipos: só renomeia (cascade automático via id nas referências)
-router.put('/tipos-materiais/:id', async (req: Request, res: Response) => {
+router.put('/tipos-materiais/:id', checkPermission('cadastros_sistema'), async (req: Request, res: Response) => {
     try {
         const { nome } = req.body;
         if (!nome) throw new Error('Campo "nome" é obrigatório.');
@@ -422,7 +427,7 @@ router.put('/tipos-materiais/:id', async (req: Request, res: Response) => {
 });
 
 // Locais: só renomeia (cascade automático via id nas referências)
-router.put('/locais/:id', async (req: Request, res: Response) => {
+router.put('/locais/:id', checkPermission('cadastros_sistema'), async (req: Request, res: Response) => {
     try {
         const { nome } = req.body;
         if (!nome) throw new Error('Campo "nome" é obrigatório.');
@@ -434,7 +439,7 @@ router.put('/locais/:id', async (req: Request, res: Response) => {
 });
 
 // Materiais: atualiza descricao e tipo_id. Se sku_codigo mudar, atualiza tb_estoque_ativo em cascata.
-router.put('/materiais/:sku', async (req: Request, res: Response) => {
+router.put('/materiais/:sku', checkPermission('cadastros_sistema'), async (req: Request, res: Response) => {
     try {
         const { sku_codigo: novoSku, descricao, tipo_id } = req.body;
         const skuAtual = req.params.sku;
@@ -488,7 +493,7 @@ router.put('/cargos/:id', checkPermission('gestao_acessos'), async (req: Request
 });
 
 // Colaboradores: atualiza apenas os dados próprios (sem cascade histórico — anti-fraude RN-25)
-router.put('/colaboradores/:id', async (req: Request, res: Response) => {
+router.put('/colaboradores/:id', checkPermission('cadastros_sistema'), async (req: Request, res: Response) => {
     try {
         const { nome, cargo_id, senha } = req.body;
         if (!nome || !cargo_id) throw new Error('Campos obrigatórios: nome, cargo_id.');

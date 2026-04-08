@@ -3,7 +3,8 @@ import { ShoppingCart, Search, RefreshCw, Loader2, Calendar, Hash, Undo2 } from 
 import { AuditBadge } from '../components/AuditBadge';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { API_BASE_URL } from '../api';
+import { API_BASE_URL, fetchWithAuth } from '../api';
+import { formatDateTimeBR } from '../utils';
 import { ConfirmModal } from '../components/ConfirmModal';
 
 const API = API_BASE_URL;
@@ -40,9 +41,7 @@ export const HistoricoVendas = () => {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const res = await fetch(`${API}/registros/historico-vendas`, {
-        headers: { 'x-user-id': String(user?.id) }
-      });
+      const res = await fetchWithAuth(`${API}/registros/historico-vendas`);
       const data = await res.json();
       setItems(Array.isArray(data) ? data : []);
     } catch {
@@ -56,12 +55,9 @@ export const HistoricoVendas = () => {
   const handleReverter = async (serial: string, idHistorico: number) => {
     setReverting(true);
     try {
-      const res = await fetch(`${API}/registros/estoque/reverter`, {
+      const res = await fetchWithAuth(`${API}/registros/estoque/reverter`, {
         method: 'POST',
-        headers: { 
-          'Content-Type': 'application/json',
-          'x-user-id': String(user?.id)
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ 
           serial, 
           tipo: 'venda', 
@@ -90,10 +86,7 @@ export const HistoricoVendas = () => {
   );
 
   const formatDate = (iso: string) => {
-    return new Date(iso).toLocaleString('pt-BR', {
-      day: '2-digit', month: '2-digit', year: 'numeric',
-      hour: '2-digit', minute: '2-digit'
-    });
+    return formatDateTimeBR(iso);
   };
 
   return (
@@ -165,8 +158,12 @@ export const HistoricoVendas = () => {
                     <code style={{ fontFamily: 'monospace', fontSize: '0.9rem' }}>{item.serial_item}</code>
                   </td>
                   <td style={{ padding: '14px 20px' }}>
-                    <div style={{ fontSize: '0.88rem', fontWeight: 600 }}>{item.material_descricao || '—'}</div>
+                    <div style={{ fontSize: '0.85rem', fontWeight: 600 }}>{item.material_descricao || '—'}</div>
                     <div style={{ fontSize: '0.75rem', color: 'gray' }}>{item.sku_codigo}</div>
+                  </td>
+                  <td style={{ padding: '14px 20px' }}>
+                    <div style={{ fontSize: '0.9rem' }}>{item.colaborador_nome}</div>
+                    <AuditBadge autorNome={item.autor_nome} dataHora={item.data_hora_venda} label="Operado por" />
                   </td>
                   <td style={{ padding: '14px 20px', textAlign: 'right' }}>
                     {user?.permissoes?.includes('TOTAL') && (
@@ -189,9 +186,9 @@ export const HistoricoVendas = () => {
 
       <ConfirmModal
         show={!!confirmReverter?.show}
-        title="Confirmar Reversão"
-        message={`Deseja realmente REVERTER a venda do item ${confirmReverter?.serial}? O registro de venda será removido e o item retornará ao estoque ativo como "Disponível".`}
-        confirmText={reverting ? "Revertendo..." : "Sim, Reverter"}
+        title="Confirmar Estorno / Reversão"
+        message={`Deseja realmente realizar o ESTORNO da venda do item ${confirmReverter?.serial}? O item retornará ao estoque como disponível. Por regras de auditoria (RN-25), uma trilha de reversão será gravada no histórico.`}
+        confirmText={reverting ? "Processando..." : "Confirmar Estorno"}
         cancelText="Cancelar"
         type="danger"
         onClose={() => !reverting && setConfirmReverter(null)}

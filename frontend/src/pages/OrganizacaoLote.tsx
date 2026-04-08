@@ -1,321 +1,349 @@
-import { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
-  Boxes, Search, MapPin, Barcode, Loader2, CheckCircle2, AlertCircle, 
-  ArrowRight, Plus, Trash2, RefreshCw
+  Package, MapPin, Barcode, CheckCircle2, 
+  AlertCircle, ArrowRightLeft, Trash2, Save
 } from 'lucide-react';
+import { API_BASE_URL, fetchWithAuth } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { API_BASE_URL } from '../api';
 import { ModalEntrada } from '../components/ModalEntrada';
+import { normalizeSerial } from '../utils';
 
-const API = API_BASE_URL;
-
-interface Local { id: number; nome: string; }
-interface Material { id: number; sku_codigo: string; descricao: string; tipo_id: number; }
-interface MaterialTipo { id: number; nome_tipo: string; }
-
-interface ItemVerificado {
-  serial: string;
-  existe: boolean;
-  sku_codigo?: string;
-  material_descricao?: string;
-  status_nome?: string;
-  status_id?: number;
-  local_nome?: string;
+interface ItemHistorico {
+    serial: string;
+    material: string;
+    status: 'OK' | 'MOVIDO' | 'NOVO';
+    localAnterior?: string;
+    localAnteriorId?: number; // Para permitir estorno automático
 }
 
-export const OrganizacaoLote = () => {
-  const { user } = useAuth();
-  const { showToast } = useToast();
-  const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
-  const [loading, setLoading] = useState(false);
-  const [moving, setMoving] = useState(false);
-  
-  const [locais, setLocais] = useState<Local[]>([]);
-  const [materiais, setMateriais] = useState<Material[]>([]);
-  const [tipos, setTipos] = useState<MaterialTipo[]>([]);
-  const [selectedLocalId, setSelectedLocalId] = useState('');
-  const [seriaisInput, setSeriaisInput] = useState('');
-  
-  const [resultados, setResultados] = useState<ItemVerificado[]>([]);
-  const [showModalEntrada, setShowModalEntrada] = useState(false);
-  const [serialParaCadastrar, setSerialParaCadastrar] = useState<string | undefined>(undefined);
+export const OrganizacaoLote: React.FC = () => {
+    const { user } = useAuth();
+    const { showToast } = useToast();
+    const inputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    const handleResize = () => setIsMobile(window.innerWidth < 768);
-    window.addEventListener('resize', handleResize);
-    fetchBaseData();
-    return () => window.removeEventListener('resize', handleResize);
-  }, []);
+    const [localDestinoId, setLocalDestinoId] = useState<string>('');
+    const [locais, setLocais] = useState<any[]>([]);
+    const [inputSerial, setInputSerial] = useState('');
+    const [historico, setHistorico] = useState<ItemHistorico[]>([]);
+    
+    // Fila de Espera (Itens não encontrados no sistema)
+    const [sobras, setSobras] = useState<string[]>([]);
+    const [resolvendoSobra, setResolvendoSobra] = useState<string | null>(null);
 
-  const fetchBaseData = async () => {
-    try {
-      const [lRes, mRes, tRes] = await Promise.all([
-        fetch(`${API}/cadastros/locais`),
-        fetch(`${API}/cadastros/materiais`),
-        fetch(`${API}/cadastros/tipos-materiais`)
-      ]);
-      setLocais(await lRes.json());
-      setMateriais(await mRes.json());
-      setTipos(await tRes.json());
-    } catch (err) {
-      console.error("Erro ao carregar dados base:", err);
-    }
-  };
+    const isMobile = window.innerWidth <= 768;
 
-  const seriaisUnicos = useMemo(() => 
-    seriaisInput.split('\n').map((s: string) => s.trim().toUpperCase()).filter((s: string) => s !== ''),
-    [seriaisInput]
-  );
-
-  const handleVerificar = async () => {
-    if (seriaisUnicos.length === 0) return;
-    setLoading(true);
-    try {
-      const res = await fetch(`${API}/registros/estoque/verificar-lote`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ seriais: seriaisUnicos })
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.erro || 'Erro ao verificar lote');
-      
-      setResultados(data);
-      showToast('Lote verificado com sucesso!', 'success');
-
-      // Regra de Negócio: Abrir modal automaticamente para o primeiro não encontrado
-      const primeiroNovo = data.find((r: ItemVerificado) => !r.existe);
-      if (primeiroNovo) {
-        setSerialParaCadastrar(primeiroNovo.serial);
-        setShowModalEntrada(true);
-      }
-    } catch (err: any) {
-      showToast(err.message, 'error');
-    } finally {
-      setLoading(true); 
-      setTimeout(() => setLoading(false), 300);
-    }
-  };
-
-  const handleMoverTudo = async () => {
-    if (!selectedLocalId) {
-      alert("Selecione um local de destino.");
-      return;
-    }
-    const prontosParaMover = resultados.filter((r: ItemVerificado) => r.existe && r.status_id === 1).map((r: ItemVerificado) => r.serial);
-    if (prontosParaMover.length === 0) {
-      showToast('Nenhum item válido para movimentação.', 'warning');
-      return;
-    }
-
-    setMoving(true);
-    try {
-      const res = await fetch(`${API}/registros/estoque/alterar-local-lote`, {
-        method: 'POST',
-        headers: { 
-          'Content-Type': 'application/json',
-          'x-user-id': String(user?.id) 
-        },
-        body: JSON.stringify({ 
-          seriais: prontosParaMover, 
-          novoLocalId: Number(selectedLocalId),
-          colab_id: user?.id,
-          autor_id: user?.id
-        })
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.erro || 'Erro ao mover itens');
-      
-      showToast(data.message || 'Itens reorganizados!', 'success');
-      setResultados([]);
-      setSeriaisInput('');
-    } catch (err: any) {
-      showToast(err.message, 'error');
-    } finally {
-      setMoving(false);
-    }
-  };
-
-  const itemsPorStatus = useMemo(() => {
-    return {
-      ok: resultados.filter((r: ItemVerificado) => r.existe && r.status_id === 1),
-      novos: resultados.filter((r: ItemVerificado) => !r.existe),
-      bloqueados: resultados.filter((r: ItemVerificado) => r.existe && r.status_id !== 1)
+    // Carregar locais disponíveis (A-Z)
+    const carregarDados = async () => {
+        try {
+            const resLocais = await fetchWithAuth(`${API_BASE_URL}/cadastros/locais`);
+            const dLocais = await resLocais.json();
+            setLocais(Array.isArray(dLocais) ? dLocais : []);
+            
+            // BUSCAR SOBRAS PERSISTENTES DO BANCO
+            const resSobras = await fetchWithAuth(`${API_BASE_URL}/registros/regularizacao/fila`);
+            const dSobras = await resSobras.json();
+            setSobras(dSobras.filter((s: any) => s.origem_fluxo === 'ORGANIZACAO').map((s: any) => s.serial));
+        } catch {
+            showToast('Erro ao carregar dados.', 'error');
+        }
     };
-  }, [resultados]);
 
-  return (
-    <div style={{ padding: isMobile ? '16px' : '32px', maxWidth: '1200px', margin: '0 auto' }} className="animate-fade-in">
-      <style>{`
-        .suggestion-item:hover { background-color: var(--brand-vivo-light); }
-        .suggestion-item:hover * { color: var(--brand-vivo) !important; }
-      `}</style>
-      
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '32px', flexDirection: isMobile ? 'column' : 'row', gap: '16px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <div style={{ padding: '10px', backgroundColor: 'var(--brand-vivo-light)', color: 'var(--brand-vivo)', borderRadius: '12px' }}>
-            <Boxes size={28} />
-          </div>
-          <div>
-            <h1 style={{ fontSize: '1.5rem', fontWeight: 800, margin: 0 }}>Organização de Estoque em Lote</h1>
-            <p style={{ fontSize: '0.88rem', color: 'gray', margin: 0 }}>Validar e mover múltiplos seriais de uma só vez</p>
-          </div>
-        </div>
+    useEffect(() => {
+        carregarDados();
+    }, []);
+
+    // Foco constante (Desktop)
+    useEffect(() => {
+        if (isMobile) return;
+        const timer = setInterval(() => {
+            if (document.activeElement?.tagName !== 'INPUT' && 
+                document.activeElement?.tagName !== 'SELECT' && 
+                !resolvendoSobra && localDestinoId) {
+                inputRef.current?.focus();
+            }
+        }, 500);
+        return () => clearInterval(timer);
+    }, [resolvendoSobra, localDestinoId]);
+
+    const handleBip = async (e: React.FormEvent) => {
+        e.preventDefault();
+        let bipado = inputSerial.trim().toUpperCase();
         
-        {resultados.length > 0 && (
-          <button onClick={() => { setResultados([]); setSeriaisInput(''); }} className="btn-secondary" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <RefreshCw size={16} /> Novo Lote
-          </button>
-        )}
-      </div>
+        // Normalização Inteligente de ICCID
+        if (bipado.startsWith('89') && bipado.length >= 19) {
+            bipado = bipado.substring(2);
+        }
 
-      <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '380px 1fr', gap: '24px' }}>
-        <div className="surface-card" style={{ padding: '24px', height: 'fit-content', position: 'sticky', top: '24px' }}>
-          <div style={{ marginBottom: '24px' }}>
-            <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 800, color: 'gray', textTransform: 'uppercase', marginBottom: '8px' }}>
-              <MapPin size={12} style={{ marginRight: '4px' }} /> Local de Destino
-            </label>
-            <select 
-              value={selectedLocalId}
-              onChange={e => setSelectedLocalId(e.target.value)}
-              style={{ width: '100%', padding: '12px', borderRadius: '10px', border: '1.5px solid var(--border-surface)', backgroundColor: 'var(--bg-dominant)', color: 'var(--text-dominant)', outline: 'none' }}
-            >
-              <option value="">Selecione o local...</option>
-              {locais.map((l: Local) => <option key={l.id} value={l.id}>{l.nome}</option>)}
-            </select>
-          </div>
+        if (!bipado || !localDestinoId) return;
 
-          <div style={{ marginBottom: '24px' }}>
-            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.75rem', fontWeight: 800, color: 'gray', textTransform: 'uppercase', marginBottom: '8px' }}>
-              <div style={{ display: 'flex', alignItems: 'center' }}><Barcode size={12} style={{ marginRight: '4px' }} /> Scanear Seriais</div>
-              {seriaisUnicos.length > 0 && <span style={{ color: 'var(--brand-vivo)' }}>{seriaisUnicos.length} un.</span>}
-            </label>
-            <textarea 
-              value={seriaisInput}
-              onChange={e => setSeriaisInput(e.target.value)}
-              placeholder="Bipe os seriais aqui..."
-              rows={isMobile ? 6 : 10}
-              style={{ width: '100%', padding: '12px', borderRadius: '10px', border: '1.5px solid var(--border-surface)', backgroundColor: 'var(--bg-dominant)', color: 'var(--text-dominant)', outline: 'none', fontFamily: 'monospace', fontSize: '0.9rem' }}
-            />
-          </div>
+        try {
+            // 1. Verificar se o item existe no sistema
+            const resBusca = await fetchWithAuth(`${API_BASE_URL}/registros/estoque`);
+            const estoque = await resBusca.json();
+            const item = estoque.find((i: any) => i.serial === bipado);
 
-          <button 
-            disabled={loading || seriaisUnicos.length === 0}
-            onClick={handleVerificar}
-            className="btn-primary"
-            style={{ width: '100%', padding: '14px', borderRadius: '10px', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
-          >
-            {loading ? <Loader2 className="spin" size={20} /> : <><Search size={20} /> Verificar Lote</>}
-          </button>
-        </div>
+            if (item) {
+                // Se existe, verificar local
+                if (String(item.local_id) === localDestinoId) {
+                    showToast(`✅ ${bipado} já está no local correto.`, 'success');
+                    setHistorico(prev => [{ serial: bipado, material: item.material_descricao, status: 'OK' }, ...prev.slice(0, 49)]);
+                } else {
+                    // Mover sistema para cá
+                    const resMove = await fetchWithAuth(`${API_BASE_URL}/registros/estoque/alterar-local`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            serial: bipado,
+                            novoLocalId: Number(localDestinoId),
+                            colab_id: user?.id,
+                            autor_id: user?.id
+                        })
+                    });
+                    const dMove = await resMove.json();
+                    if (!resMove.ok) throw new Error(dMove.erro || 'Erro ao mover item.');
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-          {resultados.length === 0 ? (
-            <div className="surface-card" style={{ padding: '60px 40px', textAlign: 'center', border: '2px dashed var(--border-surface)', backgroundColor: 'transparent' }}>
-              <Barcode size={48} color="var(--border-surface)" style={{ marginBottom: '16px' }} />
-              <h3 style={{ fontSize: '1.2rem', fontWeight: 700, color: 'gray', margin: 0 }}>Aguardando bipe...</h3>
-              <p style={{ color: 'gray', marginTop: '8px' }}>Selecione o local e bipa os seriais para começar a conferência.</p>
-            </div>
-          ) : (
-            <>
-              <div className="grid-cards" style={{ gridTemplateColumns: isMobile ? '1fr' : 'repeat(3, 1fr)' }}>
-                <div className="surface-card" style={{ padding: '16px', display: 'flex', alignItems: 'center', gap: '12px', borderLeft: '4px solid var(--success)' }}>
-                  <div style={{ color: 'var(--success)' }}><CheckCircle2 size={24} /></div>
-                  <div>
-                    <div style={{ fontSize: '1.2rem', fontWeight: 800 }}>{itemsPorStatus.ok.length}</div>
-                    <div style={{ fontSize: '0.75rem', color: 'gray', textTransform: 'uppercase' }}>Disponíveis</div>
-                  </div>
+                    showToast(`🔄 ${bipado} MOVIDO PARA ESTE LOCAL.`, 'info');
+                    setHistorico(prev => [{ 
+                        serial: bipado, 
+                        material: item.material_descricao, 
+                        status: 'MOVIDO',
+                        localAnterior: item.local_nome || 'SEM LOCAL',
+                        localAnteriorId: item.local_id
+                    }, ...prev.slice(0, 49)]);
+                }
+            } else {
+                // Não encontrado -> PERSISTIR NA Fila de Sobras do Banco
+                if (!sobras.includes(bipado)) {
+                    await fetchWithAuth(`${API_BASE_URL}/registros/regularizacao/fila`, {
+                        method: 'POST',
+                        body: JSON.stringify({
+                            serial: bipado,
+                            origem: 'ORGANIZACAO',
+                            detalhe: `Bipagem no local ${locais.find(l => String(l.id) === localDestinoId)?.nome || 'N/A'}`,
+                        })
+                    });
+                    
+                    setSobras(prev => [...prev, bipado]);
+                    setHistorico(prev => [{ serial: bipado, material: 'CADASTRO PENDENTE', status: 'NOVO' }, ...prev.slice(0, 49)]);
+                    showToast(`⚠️ ${bipado} não identificado. Salvo na fila global.`, 'warning');
+                }
+            }
+        } catch (err: any) {
+            showToast(err.message, 'error');
+        } finally {
+            setInputSerial('');
+        }
+    };
+
+    const removerSobra = async (s: string) => {
+        try {
+            await fetchWithAuth(`${API_BASE_URL}/registros/regularizacao/fila/${s}`, { method: 'DELETE' });
+            setSobras(sobras.filter(item => item !== s));
+            setHistorico(historico.filter(h => h.serial !== s));
+            showToast('Item removido da fila.', 'info');
+        } catch {
+            showToast('Erro ao remover da fila.', 'error');
+        }
+    };
+
+    const estornarAcao = async (h: ItemHistorico) => {
+        if (!h.localAnteriorId) return;
+        try {
+            await fetchWithAuth(`${API_BASE_URL}/registros/estoque/alterar-local`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    serial: h.serial,
+                    novoLocalId: h.localAnteriorId,
+                    colab_id: user?.id,
+                    autor_id: user?.id
+                })
+            });
+            showToast(`🔄 Item ${h.serial} retornado para ${h.localAnterior}.`, 'info');
+            setHistorico(historico.filter(item => item.serial !== h.serial));
+        } catch {
+            showToast('Erro ao estornar movimentação.', 'error');
+        }
+    };
+
+    const handleSucessoEntrada = () => {
+        // Ao cadastrar, ele já sai do banco automaticamente pelo Adapter do backend
+        const restam = sobras.slice(1);
+        setSobras(restam);
+        if (restam.length > 0) {
+            setResolvendoSobra(restam[0]);
+        } else {
+            setResolvendoSobra(null);
+            showToast('Regularização concluída!', 'success');
+        }
+    };
+
+    return (
+        <div style={{ maxWidth: '1200px', margin: '0 auto' }}>
+            <header style={{ marginBottom: '24px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                <div>
+                    <h1 style={{ fontSize: '1.8rem', fontWeight: 800, color: 'var(--text-dominant)', display: 'flex', alignItems: 'center', gap: '12px' }}>
+                        <Package size={32} color="var(--brand-vivo)" /> Organização em Lote
+                    </h1>
+                    <p style={{ color: 'gray', marginTop: '4px' }}>Auditoria Corretiva: Mapeie itens físicos para seus locais reais.</p>
                 </div>
-                <div className="surface-card" style={{ padding: '16px', display: 'flex', alignItems: 'center', gap: '12px', borderLeft: '4px solid #f59e0b' }}>
-                  <div style={{ color: '#f59e0b' }}><AlertCircle size={24} /></div>
-                  <div>
-                    <div style={{ fontSize: '1.2rem', fontWeight: 800 }}>{itemsPorStatus.novos.length}</div>
-                    <div style={{ fontSize: '0.75rem', color: 'gray', textTransform: 'uppercase' }}>Não Encontrados</div>
-                  </div>
+                
+                <div style={{ display: 'flex', gap: '12px' }}>
+                    {sobras.length > 0 && (
+                        <button 
+                            onClick={() => setResolvendoSobra(sobras[0])}
+                            className="btn-primary"
+                            style={{ display: 'flex', alignItems: 'center', gap: '8px', backgroundColor: 'var(--brand-vivo)' }}
+                        >
+                            <Save size={16} /> Regularizar ({sobras.length})
+                        </button>
+                    )}
                 </div>
-                <div className="surface-card" style={{ padding: '16px', display: 'flex', alignItems: 'center', gap: '12px', borderLeft: '4px solid var(--danger)' }}>
-                  <div style={{ color: 'var(--danger)' }}><Trash2 size={24} /></div>
-                  <div>
-                    <div style={{ fontSize: '1.2rem', fontWeight: 800 }}>{itemsPorStatus.bloqueados.length}</div>
-                    <div style={{ fontSize: '0.75rem', color: 'gray', textTransform: 'uppercase' }}>Bloqueados</div>
-                  </div>
-                </div>
-              </div>
+            </header>
 
-              {itemsPorStatus.ok.length > 0 && (
-                <div className="surface-card animate-fade-in" style={{ padding: '20px', backgroundColor: 'var(--brand-vivo-light)', border: '1px solid var(--brand-vivo)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexDirection: isMobile ? 'column' : 'row', gap: '16px' }}>
-                  <div>
-                    <h3 style={{ fontSize: '1.05rem', fontWeight: 700, margin: 0, color: 'var(--brand-vivo)' }}>Pronto para Reorganização</h3>
-                    <p style={{ margin: '4px 0 0', fontSize: '0.85rem', color: 'var(--brand-vivo)', opacity: 0.8 }}>Mover {itemsPorStatus.ok.length} itens para <strong>{locais.find((l: Local) => l.id.toString() === selectedLocalId)?.nome || '?'}</strong></p>
-                  </div>
-                  <button onClick={handleMoverTudo} disabled={moving} className="btn-primary" style={{ padding: '12px 24px', borderRadius: '10px', boxShadow: '0 4px 12px rgba(102,0,153,0.3)' }}>
-                    {moving ? <Loader2 className="spin" size={20} /> : <><ArrowRight size={20} /> Confirmar Reorganização</>}
-                  </button>
-                </div>
-              )}
-
-              {itemsPorStatus.novos.length > 0 && (
-                <div className="surface-card" style={{ padding: 0, overflow: 'hidden' }}>
-                  <div style={{ padding: '16px 20px', backgroundColor: 'rgba(245,158,11,0.1)', borderBottom: '1px solid var(--border-surface)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700, color: '#f59e0b' }}>
-                      <Plus size={18} /> Itens não cadastrados no Sistema
+            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 340px', gap: '24px' }}>
+                <section>
+                    {/* PASSO 1: SELECIONAR LOCAL */}
+                    <div className="surface-card" style={{ padding: '24px', border: '2px solid var(--brand-vivo)', marginBottom: '24px' }}>
+                        <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 700, marginBottom: '8px', color: 'gray' }}>
+                            <MapPin size={14} /> 1. ONDE VOCÊ ESTÁ AGORA? (LOCAL DESTINO)
+                        </label>
+                        <select 
+                            value={localDestinoId}
+                            onChange={(e) => setLocalDestinoId(e.target.value)}
+                            style={{ 
+                                width: '100%', padding: '16px', fontSize: '1.2rem', fontWeight: 700, 
+                                borderRadius: '12px', border: '1.5px solid var(--border-surface)',
+                                backgroundColor: 'var(--bg-dominant)', color: 'var(--brand-vivo)', outline: 'none'
+                            }}
+                        >
+                            <option value="">-- SELECIONE O LOCAL --</option>
+                            {locais.map(l => (
+                                <option key={l.id} value={l.id}>{l.nome}</option>
+                            ))}
+                        </select>
                     </div>
-                    <span style={{ fontSize: '0.75rem', fontWeight: 800, color: '#f59e0b' }}>{itemsPorStatus.novos.length} pendentes</span>
-                  </div>
-                  <div style={{ maxHeight: '300px', overflowY: 'auto' }}>
-                    {itemsPorStatus.novos.map((n: ItemVerificado) => (
-                      <div key={n.serial} style={{ padding: '12px 20px', borderBottom: '1px solid var(--border-surface)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <code style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--brand-vivo)' }}>{n.serial}</code>
-                        <button onClick={() => { setSerialParaCadastrar(n.serial); setShowModalEntrada(true); }} className="btn-secondary" style={{ padding: '6px 12px', fontSize: '0.75rem', height: '32px' }}>Cadastrar</button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
 
-              {itemsPorStatus.ok.length > 0 && (
-                <div className="surface-card" style={{ padding: 0, overflow: 'hidden' }}>
-                  <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border-surface)', fontWeight: 700 }}>Itens Identificados</div>
-                  <div className="table-container">
-                    <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-                      <thead>
-                        <tr style={{ backgroundColor: 'var(--bg-dominant)', textAlign: 'left', fontSize: '0.75rem', color: 'gray' }}>
-                          <th style={{ padding: '12px 20px' }}>SERIAL</th>
-                          <th style={{ padding: '12px 20px' }}>DESCRICAO</th>
-                          <th style={{ padding: '12px 20px' }}>LOCAL ATUAL</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {itemsPorStatus.ok.map((o: ItemVerificado) => (
-                          <tr key={o.serial} style={{ borderBottom: '1px solid var(--border-surface)', fontSize: '0.85rem' }}>
-                            <td style={{ padding: '12px 20px' }}><code style={{ fontWeight: 700 }}>{o.serial}</code></td>
-                            <td style={{ padding: '12px 20px' }}>
-                              <div style={{ fontWeight: 600 }}>{o.material_descricao}</div>
-                              <div style={{ fontSize: '0.7rem', color: 'gray' }}>{o.sku_codigo}</div>
-                            </td>
-                            <td style={{ padding: '12px 20px' }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}><MapPin size={12} color="gray" /> {o.local_nome || 'Sem local'}</div>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-            </>
-          )}
+                    {/* PASSO 2: BIPAGEM */}
+                    <div 
+                        className="surface-card" 
+                        style={{ 
+                            padding: '24px', opacity: localDestinoId ? 1 : 0.5, pointerEvents: localDestinoId ? 'all' : 'none',
+                            transition: 'all 0.3s ease'
+                        }}
+                    >
+                        <form onSubmit={handleBip}>
+                            <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 700, marginBottom: '12px', color: 'gray' }}>
+                                <Barcode size={14} /> 2. BIPANDO ITENS DESTE LOCAL...
+                            </label>
+                            <input 
+                                ref={inputRef}
+                                value={inputSerial}
+                                onChange={(e) => setInputSerial(normalizeSerial(e.target.value))}
+                                placeholder={localDestinoId ? "Bipe o serial do item físico..." : "Selecione o local acima primeiro"}
+                                style={{ 
+                                    width: '100%', padding: '20px', fontSize: '1.4rem', fontWeight: 800,
+                                    borderRadius: '12px', border: '2px solid var(--border-surface)',
+                                    backgroundColor: 'var(--bg-dominant)', textAlign: 'center', outline: 'none',
+                                    color: 'var(--brand-vivo)', letterSpacing: '2px'
+                                }}
+                            />
+                        </form>
+                    </div>
+
+                    {/* LISTA DE ATIVIDADES RECENTES */}
+                    <div style={{ marginTop: '24px' }}>
+                        <h3 style={{ fontSize: '0.9rem', fontWeight: 700, color: 'gray', marginBottom: '12px' }}>CONFERÊNCIA NESTA SESSÃO</h3>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                            {historico.length === 0 && <div style={{ padding: '40px', textAlign: 'center', color: 'lightgray' }}>Aguardando primeira bipagem...</div>}
+                            {historico.map((h, idx) => (
+                                <div key={idx} style={{ 
+                                    display: 'flex', alignItems: 'center', gap: '16px', padding: '16px', 
+                                    backgroundColor: 'var(--bg-surface)', borderRadius: '12px', border: '1px solid var(--border-surface)'
+                                }}>
+                                    <div style={{ 
+                                        width: '40px', height: '40px', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                        backgroundColor: h.status === 'OK' ? 'rgba(16,185,129,0.1)' : h.status === 'MOVIDO' ? 'rgba(59,130,246,0.1)' : 'rgba(239,68,68,0.1)',
+                                        color: h.status === 'OK' ? 'var(--success)' : h.status === 'MOVIDO' ? 'var(--info)' : 'var(--danger)'
+                                    }}>
+                                        {h.status === 'OK' ? <CheckCircle2 size={24} /> : h.status === 'MOVIDO' ? <ArrowRightLeft size={24} /> : <AlertCircle size={24} />}
+                                    </div>
+                                    <div style={{ flex: 1 }}>
+                                        <div style={{ fontWeight: 700, fontSize: '0.95rem' }}>{h.serial}</div>
+                                        <div style={{ fontSize: '0.8rem', color: 'gray' }}>{h.material}</div>
+                                    </div>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                        <span style={{ 
+                                            fontSize: '0.65rem', fontWeight: 800, padding: '4px 8px', borderRadius: '4px',
+                                            backgroundColor: h.status === 'OK' ? 'var(--success)' : h.status === 'MOVIDO' ? '#3B82F6' : 'var(--danger)',
+                                            color: '#fff'
+                                        }}>
+                                            {h.status === 'OK' ? 'CORRETO' : h.status === 'MOVIDO' ? `DE: ${h.localAnterior}` : 'SOBRA'}
+                                        </span>
+                                        {h.status === 'MOVIDO' && (
+                                            <button 
+                                              onClick={() => estornarAcao(h)}
+                                              style={{ background: 'none', border: '1px solid var(--border-surface)', borderRadius: '4px', cursor: 'pointer', fontSize: '0.6rem', padding: '2px 6px', color: 'gray' }}
+                                            >
+                                                Desfazer
+                                            </button>
+                                        )}
+                                        {h.status === 'NOVO' && (
+                                            <button 
+                                              onClick={() => removerSobra(h.serial)}
+                                              style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--danger)', display: 'flex' }}
+                                            >
+                                                <Trash2 size={12} />
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                </section>
+
+                <aside>
+                    <div style={{ backgroundColor: 'var(--bg-surface)', borderRadius: '16px', border: '1px solid var(--border-surface)', padding: '20px', position: 'sticky', top: '24px' }}>
+                        <h3 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <AlertCircle size={18} color="var(--warning)" /> Sobras ({sobras.length})
+                        </h3>
+                        {sobras.length === 0 ? (
+                            <p style={{ fontSize: '0.85rem', color: 'gray', textAlign: 'center', padding: '20px' }}>Nenhuma sobra detectada.</p>
+                        ) : (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                {sobras.map(s => (
+                                    <div key={s} style={{ 
+                                        display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                                        padding: '10px 14px', borderRadius: '10px', backgroundColor: 'var(--bg-dominant)',
+                                        border: '1px solid var(--border-surface)', fontSize: '0.85rem', fontWeight: 700
+                                    }}>
+                                        {s}
+                                        <button 
+                                            onClick={() => removerSobra(s)} 
+                                            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--danger)' }}
+                                        >
+                                            <Trash2 size={14} />
+                                        </button>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                </aside>
+            </div>
+
+            {resolvendoSobra && (
+                <ModalEntrada 
+                    show={!!resolvendoSobra}
+                    onClose={() => setResolvendoSobra(null)}
+                    onSuccess={handleSucessoEntrada}
+                    serialForcado={resolvendoSobra}
+                    localForcado={localDestinoId}
+                    materialInicial=""
+                />
+            )}
         </div>
-      </div>
-
-      <ModalEntrada 
-        show={showModalEntrada}
-        onClose={() => setShowModalEntrada(false)}
-        materiais={materiais}
-        tipos={tipos}
-        initialSerial={serialParaCadastrar}
-        onSuccess={() => handleVerificar()}
-      />
-    </div>
-  );
+    );
 };

@@ -1,23 +1,28 @@
 CREATE TABLE IF NOT EXISTS tb_tipos_materiais (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    nome TEXT NOT NULL
+    nome TEXT NOT NULL,
+    ativo INTEGER DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS tb_locais_armazenamento (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    nome TEXT UNIQUE NOT NULL
+    nome TEXT UNIQUE NOT NULL,
+    ativo INTEGER DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS tb_materiais (
     sku_codigo TEXT PRIMARY KEY,
     descricao TEXT NOT NULL,
     tipo_id INTEGER NOT NULL,
+    ativo INTEGER DEFAULT 1,
     FOREIGN KEY(tipo_id) REFERENCES tb_tipos_materiais(id)
 );
 
 CREATE TABLE IF NOT EXISTS tb_cargos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    nome TEXT NOT NULL
+    nome TEXT NOT NULL,
+    permissoes TEXT,
+    ativo INTEGER DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS tb_colaboradores (
@@ -25,6 +30,7 @@ CREATE TABLE IF NOT EXISTS tb_colaboradores (
     nome TEXT NOT NULL,
     cargo_id INTEGER NOT NULL,
     hash_senha TEXT UNIQUE NOT NULL,
+    ativo INTEGER DEFAULT 1,
     FOREIGN KEY(cargo_id) REFERENCES tb_cargos(id)
 );
 
@@ -44,12 +50,17 @@ CREATE TABLE IF NOT EXISTS tb_estoque_ativo (
     FOREIGN KEY(status_id) REFERENCES tb_status_itens(id)
 );
 
+-- Índices de Performance p/ buscas frequentes
+CREATE INDEX IF NOT EXISTS idx_estoque_serial ON tb_estoque_ativo(serial);
+CREATE INDEX IF NOT EXISTS idx_estoque_sku ON tb_estoque_ativo(sku_codigo);
+CREATE INDEX IF NOT EXISTS idx_estoque_status ON tb_estoque_ativo(status_id);
+
 CREATE TABLE IF NOT EXISTS tb_solicitacoes_retirada (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     data_hora_retirada DATETIME DEFAULT CURRENT_TIMESTAMP,
     serial_item TEXT NOT NULL,
     colaborador_retirou_id INTEGER NOT NULL,
-    autor_operacao_id INTEGER, -- Terceiro que operou o sistema
+    autor_operacao_id INTEGER,
     FOREIGN KEY(colaborador_retirou_id) REFERENCES tb_colaboradores(id),
     FOREIGN KEY(autor_operacao_id) REFERENCES tb_colaboradores(id)
 );
@@ -99,28 +110,26 @@ CREATE TABLE IF NOT EXISTS tb_historico_entradas (
     FOREIGN KEY(autor_operacao_id) REFERENCES tb_colaboradores(id)
 );
 
--- Tabela unificada para todas as movimentações, facilitando auditoria
 CREATE TABLE IF NOT EXISTS tb_auditoria_movimentacoes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     data_hora DATETIME DEFAULT CURRENT_TIMESTAMP,
     serial_item TEXT NOT NULL,
     tipo_movimento TEXT NOT NULL,
-    colaborador_id INTEGER NOT NULL,      -- Requerente/Solicitante
-    autor_operacao_id INTEGER NOT NULL,   -- Operador do sistema
+    colaborador_id INTEGER NOT NULL,
+    autor_operacao_id INTEGER NOT NULL,
     FOREIGN KEY(colaborador_id) REFERENCES tb_colaboradores(id),
     FOREIGN KEY(autor_operacao_id) REFERENCES tb_colaboradores(id)
 );
 
--- Inserir status padrão (id 1: Disponível, id 2: Em Trânsito)
-INSERT OR IGNORE INTO tb_status_itens (id, nome_status) VALUES (1, 'Disponível');
-INSERT OR IGNORE INTO tb_status_itens (id, nome_status) VALUES (2, 'Em Trânsito');
+-- Índice Auditoria p/ Histórico por Serial
+CREATE INDEX IF NOT EXISTS idx_auditoria_serial ON tb_auditoria_movimentacoes(serial_item);
 
 -- TRIGGERS PARA AUDITORIA AUTOMÁTICA
 CREATE TRIGGER IF NOT EXISTS trg_audit_entrada
 AFTER INSERT ON tb_historico_entradas
 BEGIN
-    INSERT INTO tb_auditoria_movimentacoes (serial_item, tipo_movimento, colaborador_id)
-    VALUES (NEW.serial_item, 'Entrada no Estoque', NEW.colaborador_entrada_id);
+    INSERT INTO tb_auditoria_movimentacoes (serial_item, tipo_movimento, colaborador_id, autor_operacao_id)
+    VALUES (NEW.serial_item, 'Entrada no Estoque', NEW.colaborador_entrada_id, COALESCE(NEW.autor_operacao_id, NEW.colaborador_entrada_id));
 END;
 
 CREATE TRIGGER IF NOT EXISTS trg_audit_venda
@@ -151,7 +160,6 @@ BEGIN
     VALUES (NEW.serial_item, 'Retirada (Em Trânsito)', NEW.colaborador_retirou_id, COALESCE(NEW.autor_operacao_id, NEW.colaborador_retirou_id));
 END;
 
--- NOVAS TABELAS DE RESERVAS E NOTIFICACOES
 CREATE TABLE IF NOT EXISTS tb_reservas (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     data_solicitacao DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -165,11 +173,23 @@ CREATE TABLE IF NOT EXISTS tb_reservas (
     FOREIGN KEY(autorizador_id) REFERENCES tb_colaboradores(id)
 );
 
-CREATE TABLE IF NOT EXISTS tb_notificacoes (
+CREATE INDEX IF NOT EXISTS idx_reserva_serial ON tb_reservas(serial_item);
+
+
+INSERT OR IGNORE INTO tb_status_itens (id, nome_status) VALUES (1, 'Disponível');
+INSERT OR IGNORE INTO tb_status_itens (id, nome_status) VALUES (2, 'Em Trânsito');
+INSERT OR IGNORE INTO tb_status_itens (id, nome_status) VALUES (3, 'Reserva Pendente');
+INSERT OR IGNORE INTO tb_status_itens (id, nome_status) VALUES (4, 'Reservado');
+
+-- FILA DE REGULARIZAÇÃO (DIVERGÊNCIAS DETECTADAS EM AUDITORIA)
+CREATE TABLE IF NOT EXISTS tb_fila_regularizacao (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    usuario_id INTEGER NOT NULL,
-    mensagem TEXT NOT NULL,
-    lida INTEGER DEFAULT 0,
-    data_criacao DATETIME DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY(usuario_id) REFERENCES tb_colaboradores(id)
+    data_identificacao DATETIME DEFAULT CURRENT_TIMESTAMP,
+    serial TEXT UNIQUE NOT NULL,
+    origem_fluxo TEXT NOT NULL, -- FECHAMENTO, ORGANIZACAO, INVENTARIO
+    detalhe_vendedor TEXT,
+    tipo_item TEXT -- APARELHO, ACESSORIO, SIMCARD
 );
+
+-- Índice p/ busca rápida por serial na fila
+CREATE INDEX IF NOT EXISTS idx_fila_reg_serial ON tb_fila_regularizacao(serial);

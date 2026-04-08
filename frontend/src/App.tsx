@@ -17,6 +17,8 @@ import { Cadastros } from './pages/Cadastros';
 import { SolicitacoesAbertas } from './pages/SolicitacoesAbertas';
 import { Reservas } from './pages/Reservas';
 import { OrganizacaoLote } from './pages/OrganizacaoLote';
+import { InventarioManual } from './pages/InventarioManual';
+import { FilaRegularizacao } from './pages/FilaRegularizacao';
 
 function App() {
   return (
@@ -37,6 +39,8 @@ function App() {
               <Route path="/estoque-busca" element={<EstoqueCompleto />} />
               <Route path="/reservas" element={<Reservas />} />
               <Route path="/operacoes/organizacao-lote" element={<OrganizacaoLote />} />
+              <Route path="/operacoes/inventario-manual" element={<InventarioManual />} />
+              <Route path="/operacoes/regularizacao" element={<FilaRegularizacao />} />
               <Route path="/cadastros" element={<Cadastros />} />
             </Routes>
           </LayoutMestre>

@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react';
-import { ArrowRightLeft, Search, RefreshCw, Loader2, Calendar, MapPin, Undo2 } from 'lucide-react';
+import { ArrowRightLeft, Search, RefreshCw, Loader2, Calendar, Hash, Undo2 } from 'lucide-react';
 import { AuditBadge } from '../components/AuditBadge';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { API_BASE_URL } from '../api';
+import { API_BASE_URL, fetchWithAuth } from '../api';
+import { formatDateTimeBR } from '../utils';
 import { ConfirmModal } from '../components/ConfirmModal';
 
 const API = API_BASE_URL;
@@ -16,7 +17,6 @@ interface TransferenciaItem {
   material_descricao?: string;
   hub_destino: string;
   colaborador_nome: string;
-  autor_nome?: string;
 }
 
 export const HistoricoTransferencias = () => {
@@ -28,7 +28,7 @@ export const HistoricoTransferencias = () => {
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
 
   // Estado do Modal de Reversão
-  const [confirmReverter, setConfirmReverter] = useState<{ show: boolean, serial: string, id: number } | null>(null);
+  const [confirmReverter, setConfirmReverter] = useState<{ show: boolean, serial: string, id: number, destino: string } | null>(null);
   const [reverting, setReverting] = useState(false);
 
   useEffect(() => {
@@ -40,9 +40,7 @@ export const HistoricoTransferencias = () => {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const res = await fetch(`${API}/registros/historico-transferencias`, {
-        headers: { 'x-user-id': String(user?.id) }
-      });
+      const res = await fetchWithAuth(`${API}/registros/historico-transferencias`);
       const data = await res.json();
       setItems(Array.isArray(data) ? data : []);
     } catch {
@@ -52,16 +50,13 @@ export const HistoricoTransferencias = () => {
   };
 
   useEffect(() => { fetchData(); }, []);
-
+  
   const handleReverter = async (serial: string, idHistorico: number) => {
     setReverting(true);
     try {
-      const res = await fetch(`${API}/registros/estoque/reverter`, {
+      const res = await fetchWithAuth(`${API}/registros/estoque/reverter`, {
         method: 'POST',
-        headers: { 
-          'Content-Type': 'application/json',
-          'x-user-id': String(user?.id)
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ 
           serial, 
           tipo: 'transferencia', 
@@ -73,7 +68,7 @@ export const HistoricoTransferencias = () => {
       const data = await res.json();
       if (!res.ok) throw new Error(data.erro || 'Erro ao reverter');
       
-      showToast('Transferência revertida com sucesso! O item retornou ao estoque.', 'success');
+      showToast('Transferência revertida (estornada) com sucesso!', 'success');
       fetchData();
     } catch (err: any) {
       showToast(err.message, 'error');
@@ -90,22 +85,25 @@ export const HistoricoTransferencias = () => {
   );
 
   const formatDate = (iso: string) => {
-    return new Date(iso).toLocaleString('pt-BR', {
-      day: '2-digit', month: '2-digit', year: 'numeric',
-      hour: '2-digit', minute: '2-digit'
-    });
+    return formatDateTimeBR(iso);
   };
 
   return (
     <div>
-      <div style={{ display: 'flex', gap: '12px', marginBottom: isMobile ? '20px' : '28px', flexDirection: isMobile ? 'column' : 'row', alignItems: isMobile ? 'flex-start' : 'center' }}>
+      <div style={{ 
+        display: 'flex', 
+        gap: '12px', 
+        marginBottom: isMobile ? '20px' : '28px', 
+        flexDirection: isMobile ? 'column' : 'row', 
+        alignItems: isMobile ? 'flex-start' : 'center' 
+      }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
           <div style={{ padding: '8px', backgroundColor: 'var(--brand-vivo-light)', color: 'var(--brand-vivo)', borderRadius: '8px' }}>
             <ArrowRightLeft size={24} />
           </div>
           <div>
             <h1 style={{ fontSize: isMobile ? '1.5rem' : '1.8rem', fontWeight: 600 }}>Histórico de Transferências</h1>
-            {!isMobile && <p style={{ color: 'gray', fontSize: '0.9rem' }}>Itens enviados definitivamente para outras unidades (RN-09).</p>}
+            {!isMobile && <p style={{ color: 'gray', fontSize: '0.9rem' }}>Relatório auditável de remessas entre unidades.</p>}
           </div>
         </div>
       </div>
@@ -116,7 +114,7 @@ export const HistoricoTransferencias = () => {
           <input
             value={busca}
             onChange={e => setBusca(e.target.value)}
-            placeholder="Buscar por Serial ou Destino..."
+            placeholder="Buscar por Serial, Destino ou Produto..."
             style={{ width: '100%', padding: '12px 12px 12px 42px', borderRadius: '10px', border: '1.5px solid var(--border-surface)', backgroundColor: 'var(--bg-surface)', color: 'var(--text-dominant)', fontFamily: 'Inter', fontSize: '0.92rem', outline: 'none', boxSizing: 'border-box' }}
           />
         </div>
@@ -135,7 +133,7 @@ export const HistoricoTransferencias = () => {
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead>
                 <tr style={{ backgroundColor: 'var(--bg-dominant)', borderBottom: '1px solid var(--border-surface)' }}>
-                  {['Data/Hora', 'Serial', 'Material', 'Destino', 'Responsável', ''].map(h => (
+                  {['Data/Hora', 'Serial', 'Material', 'Destino', 'Operador', ''].map(h => (
                     <th key={h} style={{ padding: '14px 20px', textAlign: h === '' ? 'right' : 'left', fontSize: '0.75rem', fontWeight: 600, color: 'gray', textTransform: 'uppercase', letterSpacing: '0.5px', whiteSpace: 'nowrap' }}>{h}</th>
                   ))}
                 </tr>
@@ -157,24 +155,23 @@ export const HistoricoTransferencias = () => {
                     <div style={{ fontSize: '0.75rem', color: 'gray' }}>{item.sku_codigo}</div>
                   </td>
                   <td style={{ padding: '14px 20px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.88rem', fontWeight: 600 }}>
-                      <MapPin size={14} color="var(--brand-vivo)" />
-                      {item.hub_destino}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.88rem', fontWeight: 700, color: 'var(--brand-vivo)' }}>
+                       <Hash size={14} />
+                       {item.hub_destino}
                     </div>
                   </td>
-                  <td style={{ padding: '14px 20px' }}>
-                    <span style={{ fontSize: '0.9rem' }}>{item.colaborador_nome}</span>
-                    <AuditBadge autorNome={item.autor_nome} dataHora={item.data_hora_transferencia} label="Operado por" />
+                  <td style={{ padding: '14px 20px', fontSize: '0.85rem' }}>
+                    {item.colaborador_nome}
                   </td>
                   <td style={{ padding: '14px 20px', textAlign: 'right' }}>
                     {user?.permissoes?.includes('TOTAL') && (
                       <button 
-                        onClick={() => setConfirmReverter({ show: true, serial: item.serial_item, id: item.id })}
-                        className="btn-reverter"
-                        title="Reverter transferência e retornar ao estoque"
-                      >
-                        <Undo2 size={14} /> Reverter
-                      </button>
+                         onClick={() => setConfirmReverter({ show: true, serial: item.serial_item, id: item.id, destino: item.hub_destino })}
+                         className="btn-reverter"
+                         title="Reverter transferência e retornar ao estoque"
+                       >
+                         <Undo2 size={14} /> Reverter
+                       </button>
                     )}
                   </td>
                 </tr>
@@ -187,9 +184,9 @@ export const HistoricoTransferencias = () => {
 
       <ConfirmModal
         show={!!confirmReverter?.show}
-        title="Confirmar Reversão"
-        message={`Deseja realmente REVERTER a transferência do item ${confirmReverter?.serial}? O registro de saída será removido e o item retornará ao estoque ativo como "Disponível".`}
-        confirmText={reverting ? "Revertendo..." : "Sim, Reverter"}
+        title="Confirmar Estorno / Reversão"
+        message={`Deseja realmente realizar o ESTORNO da transferência do item ${confirmReverter?.serial} para o HUB ${confirmReverter?.destino}? O item retornará ao estoque atual. Por regras de auditoria (RN-25), o histórico não será apagado, mas sim anulado por esta reversão.`}
+        confirmText={reverting ? "Processando..." : "Confirmar Estorno"}
         cancelText="Cancelar"
         type="danger"
         onClose={() => !reverting && setConfirmReverter(null)}

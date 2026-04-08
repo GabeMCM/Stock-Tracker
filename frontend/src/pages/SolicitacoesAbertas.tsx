@@ -2,7 +2,8 @@ import { useState, useEffect, useCallback } from 'react';
 import { ClipboardList, RefreshCw, CheckCircle, RotateCcw, Loader2, AlertTriangle, User } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { AuditBadge } from '../components/AuditBadge';
-import { API_BASE_URL } from '../api';
+import { API_BASE_URL, fetchWithAuth } from '../api';
+import { formatDateTimeBR } from '../utils';
 
 const API = API_BASE_URL;
 
@@ -20,12 +21,13 @@ interface SolicitacaoAberta {
 type AcaoModal = { serial: string; tipo: 'venda' | 'devolucao' } | null;
 
 function formatDate(iso: string) {
-  const d = new Date(iso);
-  return d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return formatDateTimeBR(iso);
 }
 
 function isAtrasada(dataRetirada: string) {
-  return new Date(dataRetirada).toDateString() !== new Date().toDateString();
+  const f = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+  // Se a data de retirada (em BSB) é menor que a data de hoje (em BSB), está atrasada.
+  return f(new Date(dataRetirada)) < f(new Date());
 }
 
 export const SolicitacoesAbertas = () => {
@@ -49,9 +51,7 @@ export const SolicitacoesAbertas = () => {
     if (!user) return;
     setLoading(true);
     try {
-      const res = await fetch(`${API}/registros/solicitacoes/abertas`, {
-        headers: { 'x-user-id': String(user?.id) }
-      });
+      const res = await fetchWithAuth(`${API}/registros/solicitacoes/abertas`);
       const json = await res.json();
       setItems(Array.isArray(json) ? json : []);
     } catch {
@@ -81,24 +81,18 @@ export const SolicitacoesAbertas = () => {
     setProcessando(true);
     try {
       if (acao.tipo === 'venda') {
-        const res = await fetch(`${API}/registros/estoque/venda`, {
+        const res = await fetchWithAuth(`${API}/registros/estoque/venda`, {
           method: 'POST',
-          headers: { 
-            'Content-Type': 'application/json',
-            'x-user-id': String(user?.id)
-          },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ serial: acao.serial, numVenda: numVenda.trim(), colab_id: user.id, autor_id: user.id }),
         });
         const json = await res.json();
         if (!res.ok) throw new Error(json.erro || 'Erro ao registrar venda.');
         showFeedback('ok', `✅ Serial ${acao.serial} marcado como vendido.`);
       } else {
-        const res = await fetch(`${API}/registros/estoque/devolucao`, {
+        const res = await fetchWithAuth(`${API}/registros/estoque/devolucao`, {
           method: 'POST',
-          headers: { 
-            'Content-Type': 'application/json',
-            'x-user-id': String(user?.id)
-          },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ serial: acao.serial, colab_id: user.id, autor_id: user.id }),
         });
         const json = await res.json();

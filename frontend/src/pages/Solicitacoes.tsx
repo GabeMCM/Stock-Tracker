@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef } from 'react';
-import { UserCheck, Barcode, PackagePlus, Trash2, CheckCircle, Loader2 } from 'lucide-react';
+import { UserCheck, Barcode, PackagePlus, Trash2, CheckCircle, Loader2, Search, AlertTriangle, ArrowRight } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { API_BASE_URL } from '../api';
+import { API_BASE_URL, fetchWithAuth } from '../api';
+import { normalizeSerial } from '../utils';
 
 const API = API_BASE_URL;
 
@@ -23,19 +24,19 @@ export const Solicitacoes = () => {
   const { user: operador } = useAuth(); // Operador do sistema (segurança)
   const [etapa, setEtapa] = useState<Etapa>('colaborador');
   const [colaboradores, setColaboradores] = useState<Colaborador[]>([]);
-  const [solicitante, setSolicitante] = useState<Colaborador | null>(null); // Quem recebe o item
-  const [seriais, setSeriais] = useState<SerialItem[]>([]);
-  const [inputSerial, setInputSerial] = useState('');
-  const [resultado, setResultado] = useState<{ message: string; processados: string[]; total: number } | null>(null);
+    const [solicitante, setSolicitante] = useState<Colaborador | null>(null); // Quem recebe o item
+    const [inputSerial, setInputSerial] = useState('');
+    const [seriais, setSeriais] = useState<SerialItem[]>([]); // Itens VALIDADOS (Salvos no banco)
+    const [sobrasStandby, setSobrasStandby] = useState<SerialItem[]>([]); // Itens não encontrados (Standby)
+    const [resultado, setResultado] = useState<{ message: string; processados: string[]; total: number } | null>(null);
   const [loading, setLoading] = useState(false);
+  const [buscaColab, setBuscaColab] = useState(''); // Filtro de colaboradores
   const { showToast } = useToast();
   const inputRef = useRef<HTMLInputElement>(null);
 
   // Carrega lista de possíveis solicitantes
   useEffect(() => {
-    fetch(`${API}/cadastros/colaboradores`, {
-      headers: { 'x-user-id': String(operador?.id) }
-    })
+    fetchWithAuth(`${API}/cadastros/colaboradores`)
       .then(r => r.json())
       .then(data => setColaboradores(Array.isArray(data) ? data : []))
       .catch(() => setColaboradores([]));
@@ -47,13 +48,60 @@ export const Solicitacoes = () => {
     }
   }, [etapa]);
 
-  const adicionarSerial = () => {
-    const s = inputSerial.trim().toUpperCase();
+  const adicionarSerial = async () => {
+    const s = normalizeSerial(inputSerial);
     if (!s) return;
-    if (seriais.find(x => x.serial === s)) { setInputSerial(''); return; }
-    setSeriais(prev => [...prev, { serial: s, status: 'pendente' }]);
-    setInputSerial('');
-    inputRef.current?.focus();
+    
+    // Evitar duplicados na lista atual (Trava de UI)
+    if (seriais.find(x => x.serial === s) || sobrasStandby.find(x => x.serial === s)) { 
+      showToast(`O serial ${s} já está na lista abaixo.`, 'warning');
+      setInputSerial(''); 
+      return; 
+    }
+
+    setLoading(true);
+    try {
+      // VALIDAR CONTRA ESTOQUE EM TEMPO REAL
+      const res = await fetchWithAuth(`${API}/registros/estoque`);
+      const estoque = await res.json();
+      const item = estoque.find((i: any) => i.serial === s);
+
+      if (item) {
+        // ITEM OK: Adiciona à lista de saída
+        setSeriais(prev => [...prev, { serial: s, status: 'ok', mensagem: item.material_descricao }]);
+        showToast(`✅ Item Validado: ${s}`, 'success');
+      } else {
+        // SOBRA: Vai para Standby
+        setSobrasStandby(prev => [...prev, { serial: s, status: 'erro', mensagem: 'Não encontrado no estoque' }]);
+        showToast(`⚠️ Divergência: ${s}`, 'warning');
+      }
+    } catch (err) {
+      showToast('Erro ao validar serial.', 'error');
+    } finally {
+      setLoading(false);
+      setInputSerial('');
+      inputRef.current?.focus();
+    }
+  };
+
+  const enviarParaFilaGlobal = async (s: string) => {
+    try {
+      await fetchWithAuth(`${API}/registros/regularizacao/fila`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          serial: s,
+          origem: 'SOLICITACAO',
+          detalhe: `Tentativa de retirada por ${solicitante?.nome}`,
+          contexto_id: solicitante?.id || null,
+          contexto_tipo: 'COLABORADOR'
+        })
+      });
+      setSobrasStandby(prev => prev.filter(x => x.serial !== s));
+      showToast('Item enviado para Fila de Regularização.', 'success');
+    } catch {
+      showToast('Erro ao enviar para fila.', 'error');
+    }
   };
 
   const confirmarSolicitacao = async () => {
@@ -62,11 +110,10 @@ export const Solicitacoes = () => {
     setLoading(true);
 
     try {
-      const res = await fetch(`${API}/registros/estoque/retirada-lote`, {
+      const res = await fetchWithAuth(`${API}/registros/estoque/retirada-lote`, {
         method: 'POST',
         headers: { 
-          'Content-Type': 'application/json',
-          'x-user-id': String(operador?.id)
+          'Content-Type': 'application/json'
         },
         body: JSON.stringify({
           seriais: seriais.map(s => s.serial),
@@ -92,8 +139,8 @@ export const Solicitacoes = () => {
     setEtapa('colaborador');
     setSolicitante(null);
     setSeriais([]);
+    setSobrasStandby([]); // Limpa as sobras locais
     setInputSerial('');
-    setResultado(null);
     setResultado(null);
   };
 
@@ -135,19 +182,60 @@ export const Solicitacoes = () => {
       {/* ── ETAPA 1: SOLICITANTE ── */}
       {etapa === 'colaborador' && (
         <div className="surface-card" style={{ padding: '28px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '20px' }}>
-            <UserCheck size={20} color="var(--brand-vivo)" />
-            <h2 style={{ fontSize: '1.1rem', fontWeight: 600 }}>Quem está solicitando os itens?</h2>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '24px', flexWrap: 'wrap', gap: '15px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <UserCheck size={20} color="var(--brand-vivo)" />
+              <h2 style={{ fontSize: '1.1rem', fontWeight: 700, margin: 0 }}>Quem está solicitando os itens?</h2>
+            </div>
+            
+            {/* BUSCA RÁPIDA - AGILIDADE PARA 20+ NOMES */}
+            <div style={{ position: 'relative', width: '100%', maxWidth: '300px' }}>
+              <input 
+                type="text"
+                placeholder="Buscar colaborador..."
+                value={buscaColab}
+                onChange={e => setBuscaColab(e.target.value)}
+                style={{ 
+                  width: '100%', padding: '10px 15px 10px 35px', borderRadius: '8px',
+                  border: '1.5px solid var(--border-surface)', backgroundColor: 'var(--bg-dominant)',
+                  fontSize: '0.85rem', outline: 'none'
+                }}
+              />
+              <Search size={16} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'gray' }} />
+            </div>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '12px' }}>
-            {colaboradores.map(c => (
-              <button key={c.id} onClick={() => { setSolicitante(c); setEtapa('seriais'); }}
-                style={{ padding: '16px', borderRadius: '10px', border: '2px solid var(--border-surface)', backgroundColor: 'var(--bg-dominant)', cursor: 'pointer', color: 'var(--text-dominant)', fontWeight: 500, fontSize: '0.95rem', textAlign: 'left', transition: 'all 0.2s ease' }}
-                onMouseEnter={e => (e.currentTarget.style.borderColor = 'var(--brand-vivo)')}
-                onMouseLeave={e => (e.currentTarget.style.borderColor = 'var(--border-surface)')}>
-                👤 {c.nome}
+
+          <div style={{ 
+            display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', 
+            gap: '10px', maxHeight: '400px', overflowY: 'auto', paddingRight: '10px'
+          }}>
+            {colaboradores.filter(c => c.nome.toLowerCase().includes(buscaColab.toLowerCase())).map(c => (
+              <button 
+                key={c.id} 
+                onClick={() => { setSolicitante(c); setEtapa('seriais'); }}
+                className="colab-card"
+                style={{ 
+                  padding: '12px 15px', borderRadius: '8px', border: '1px solid var(--border-surface)', 
+                  backgroundColor: 'white', cursor: 'pointer', textAlign: 'left',
+                  display: 'flex', alignItems: 'center', gap: '10px', fontSize: '0.9rem',
+                  fontWeight: 600, color: 'var(--text-dominant)', transition: 'all 0.15s ease'
+                }}
+              >
+                <div style={{ 
+                  width: '32px', height: '32px', borderRadius: '50%', backgroundColor: '#f0f0f0', 
+                  display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.75rem', color: 'var(--brand-vivo)'
+                }}>
+                  {c.nome.substring(0, 2).toUpperCase()}
+                </div>
+                <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.nome}</span>
               </button>
             ))}
+            
+            {colaboradores.filter(c => c.nome.toLowerCase().includes(buscaColab.toLowerCase())).length === 0 && (
+              <div style={{ gridColumn: '1 / -1', textAlign: 'center', padding: '40px', color: 'gray', fontSize: '0.85rem' }}>
+                Nenhum colaborador encontrado com "{buscaColab}"
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -175,14 +263,52 @@ export const Solicitacoes = () => {
             </div>
           </div>
 
+          {/* FILA DE STANDBY (DIVERGÊNCIAS IDENTIFICADAS) */}
+          {sobrasStandby.length > 0 && (
+            <div style={{ backgroundColor: '#fffbe6', padding: '16px', borderRadius: '10px', border: '1.5px solid #ffe58f' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
+                <AlertTriangle size={18} color="#faad14" />
+                <h3 style={{ margin: 0, fontSize: '0.9rem', color: '#856404', fontWeight: 700 }}>Divergências Identificadas ({sobrasStandby.length})</h3>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                {sobrasStandby.map(s => (
+                  <div key={s.serial} style={{ 
+                    display: 'flex', alignItems: 'center', justifyContent: 'space-between', 
+                    padding: '8px 12px', backgroundColor: 'white', borderRadius: '6px', border: '1px solid #f0f0f0' 
+                  }}>
+                    <code style={{ fontSize: '0.85rem', fontWeight: 600 }}>{s.serial}</code>
+                    <button 
+                      onClick={() => enviarParaFilaGlobal(s.serial)}
+                      style={{ 
+                        padding: '4px 8px', fontSize: '0.7rem', backgroundColor: '#faad14', 
+                        color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 600
+                      }}
+                    >
+                      Enviar p/ Regularização
+                    </button>
+                    <button onClick={() => setSobrasStandby(p => p.filter(x => x.serial !== s.serial))} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'gray' }}><Trash2 size={14} /></button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* LISTA DE ITENS VALIDADOS (PRONTOS PARA SAÍDA) */}
           {seriais.length > 0 && (
             <div className="surface-card" style={{ padding: '0', overflow: 'hidden' }}>
+              <div style={{ padding: '12px 18px', backgroundColor: '#f9f9f9', borderBottom: '1px solid var(--border-surface)', fontSize: '0.8rem', fontWeight: 700, color: 'gray' }}>
+                ITENS VALIDADOS NO ESTOQUE
+              </div>
               {seriais.map((s, i) => (
-                <div key={s.serial} style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '13px 18px', borderBottom: i < seriais.length - 1 ? '1px solid var(--border-surface)' : 'none' }}>
-                  <span style={{ fontSize: '0.75rem', color: 'gray', width: '24px', textAlign: 'right' }}>{i + 1}</span>
-                  <code style={{ flex: 1, fontFamily: 'monospace', fontSize: '0.95rem' }}>{s.serial}</code>
-                  {s.status === 'ok' && <CheckCircle size={18} color="var(--success)" />}
-                  {s.status === 'pendente' && !loading && (
+                <div key={s.serial} style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '10px 18px', borderBottom: i < seriais.length - 1 ? '1px solid var(--border-surface)' : 'none' }}>
+                  <div style={{ width: '20px', height: '20px', borderRadius: '50%', backgroundColor: 'var(--success)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <CheckCircle size={12} color="white" />
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <code style={{ fontFamily: 'monospace', fontSize: '0.9rem', fontWeight: 700 }}>{s.serial}</code>
+                    <div style={{ fontSize: '0.7rem', color: 'gray' }}>{s.mensagem}</div>
+                  </div>
+                  {!loading && (
                     <button onClick={() => setSeriais(p => p.filter(x => x.serial !== s.serial))} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'gray' }}><Trash2 size={16} /></button>
                   )}
                 </div>

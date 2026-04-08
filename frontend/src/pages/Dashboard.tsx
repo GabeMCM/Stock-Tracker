@@ -1,16 +1,19 @@
 import { useEffect, useState } from 'react';
-import { PackageX, AlertTriangle, Activity, Lock, Clock } from 'lucide-react';
+import { PackageX, AlertCircle, Activity, Lock, Clock, AlertTriangle } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { API_BASE_URL } from '../api';
+import { API_BASE_URL, fetchWithAuth } from '../api';
 
 interface DashboardInsights {
   semPrateleira: number;
   solicitacoesAtrasadas: number;
   reservasPendentes: number;
   reservasAtivas: number;
+  filaRegularizacao: number;
 }
 
 export const Dashboard = () => {
+  const navigate = useNavigate();
   const [data, setData] = useState<DashboardInsights | null>(null);
   const [loading, setLoading] = useState(true);
   const { user } = useAuth();
@@ -24,9 +27,7 @@ export const Dashboard = () => {
 
   useEffect(() => {
     if (!user) return;
-    fetch(`${API_BASE_URL}/registros/dashboard/insights`, {
-      headers: { 'x-user-id': String(user.id) }
-    })
+    fetchWithAuth(`${API_BASE_URL}/registros/dashboard/insights`)
       .then(res => res.json())
       .then(json => {
         if(json.alertas) {
@@ -110,6 +111,33 @@ export const Dashboard = () => {
             </div>
           </div>
           <span style={{ fontSize: '0.85rem', color: 'gray', marginTop: '10px', display: 'block' }}>Itens sem localização definida.</span>
+        </div>
+
+        {/* WIDGET: Fila de Regularização (Divergências) */}
+        <div 
+          className="surface-card" 
+          onClick={() => navigate('/operacoes/regularizacao')}
+          style={{ 
+            padding: isMobile ? '16px 20px' : '24px', 
+            borderLeft: '4px solid #faad14',
+            cursor: 'pointer',
+            transition: 'transform 0.2s'
+          }}
+          onMouseEnter={e => e.currentTarget.style.transform = 'translateY(-2px)'}
+          onMouseLeave={e => e.currentTarget.style.transform = 'translateY(0)'}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <div>
+              <h3 style={{ color: 'gray', fontSize: '0.9rem', marginBottom: '10px' }}>Regularizações Pendentes</h3>
+              <p style={{ fontSize: '2.5rem', fontWeight: 700, color: '#faad14' }}>
+                {loading ? '...' : (data?.filaRegularizacao || 0)}
+              </p>
+            </div>
+            <div style={{ padding: '10px', backgroundColor: 'rgba(250,173,20,0.1)', borderRadius: '50%' }}>
+              <AlertCircle color="#faad14" size={24} />
+            </div>
+          </div>
+          <span style={{ fontSize: '0.85rem', color: 'gray', marginTop: '10px', display: 'block' }}>Divergências p/ cadastrar.</span>
         </div>
 
       </div>

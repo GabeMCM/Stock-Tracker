@@ -63,23 +63,9 @@ router.post('/confirmar', checkPermission('reservas_gestao'), async (req: Reques
 router.post('/direta', checkPermission('reservas_gestao'), async (req: Request, res: Response) => {
     try {
         const { serial, solicitante_id, autorizador_id } = req.body;
-        
-        db.transaction(() => {
-             const lastId = db.prepare(`INSERT INTO tb_reservas (serial_item, solicitante_id, status) VALUES (?, ?, 'pendente')`)
-                .run(serial, solicitante_id).lastInsertRowid;
-             
-             const update = db.prepare(`UPDATE tb_estoque_ativo SET status_id = 4 WHERE serial = ? AND status_id = 1`).run(serial);
-             if (update.changes === 0) throw new Error('Item não disponível.');
+        if (!serial || !solicitante_id || !autorizador_id) throw new Error('Dados incompletos para reserva direta.');
 
-             const dataConfirmacao = new Date().toISOString();
-             const dataExpiracao = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
-             db.prepare(`UPDATE tb_reservas SET autorizador_id = ?, data_confirmacao = ?, data_expiracao = ?, status = 'confirmada' WHERE id = ?`)
-                .run(autorizador_id, dataConfirmacao, dataExpiracao, lastId);
-
-             db.prepare(`INSERT INTO tb_notificacoes (usuario_id, mensagem) VALUES (?, ?)`)
-                .run(solicitante_id, `O gerente criou uma reserva direta para você (Item: ${serial}).`);
-        })();
-
+        await estoqueAdapter.registrarReservaDireta(serial, solicitante_id, autorizador_id);
         res.json({ message: 'Reserva direta criada com sucesso.' });
     } catch (err: any) { res.status(400).json({ erro: err.message }); }
 });
@@ -115,7 +101,7 @@ router.get('/minhas/:userId', checkPermission('reservas_minhas'), async (req: Re
 });
 
 /** Cancelar Reserva (Consultor ou Gerente) */
-router.post('/cancelar', async (req: Request, res: Response) => {
+router.post('/cancelar', checkPermission('reservas_minhas'), async (req: Request, res: Response) => {
     try {
         const { reserva_id, autorId } = req.body;
         await estoqueAdapter.cancelarReserva(reserva_id, autorId);
@@ -135,26 +121,6 @@ router.delete('/:id', checkPermission('reservas_gestao'), async (req: Request, r
         db.prepare('DELETE FROM tb_reservas WHERE id = ?').run(id);
         res.json({ message: 'Registro apagado do histórico.' });
     } catch (err: any) { res.status(400).json({ erro: err.message }); }
-});
-
-// ─── NOTIFICAÇÕES ───────────────────────────────────────────────────────────
-
-/** Listar Notificações do Usuário */
-router.get('/notificacoes/:userId', async (req: Request, res: Response) => {
-    try {
-        const { userId } = req.params;
-        const rows = db.prepare(`SELECT * FROM tb_notificacoes WHERE usuario_id = ? ORDER BY data_criacao DESC LIMIT 15`).all(userId);
-        res.json(rows);
-    } catch (err: any) { res.status(500).json({ erro: err.message }); }
-});
-
-/** Marcar Notificação como Lida */
-router.post('/notificacoes/:id/lida', async (req: Request, res: Response) => {
-    try {
-        const { id } = req.params;
-        db.prepare(`UPDATE tb_notificacoes SET lida = 1 WHERE id = ?`).run(id);
-        res.json({ message: 'Notificação lida.' });
-    } catch (err: any) { res.status(500).json({ erro: err.message }); }
 });
 
 export default router;

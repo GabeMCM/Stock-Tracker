@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
 import { 
   CheckCircle2, XCircle, Clock, Package, User, 
   Calendar, AlertCircle, Trash2, Check
 } from 'lucide-react';
-import { API_BASE_URL } from '../api';
+import { API_BASE_URL, fetchWithAuth } from '../api';
 import { canUserAccess } from '../config/features';
 
 interface Reserva {
@@ -22,6 +23,7 @@ interface Reserva {
 
 export const Reservas: React.FC = () => {
   const { user } = useAuth();
+  const { showToast } = useToast();
   const [aba, setAba] = useState<'fila' | 'historico'>('fila');
   const [reservas, setReservas] = useState<Reserva[]>([]);
   const [loading, setLoading] = useState(true);
@@ -30,25 +32,21 @@ export const Reservas: React.FC = () => {
   const isGerente = canUserAccess(user?.permissoes, 'reservas_gestao');
 
   const fetchReservas = async () => {
-    if (!user?.id) return; // Proteção contra chamadas prematuras
+    if (!user?.id) return;
     
     try {
       setLoading(true);
-      let endpoint = '';
-      if (isGerente) {
-        endpoint = aba === 'fila' ? `${API_BASE_URL}/reservas/pendentes` : `${API_BASE_URL}/reservas/todas`;
-      } else {
-        endpoint = `${API_BASE_URL}/reservas/minhas/${user.id}`;
-      }
+      const endpoint = isGerente 
+        ? (aba === 'fila' ? 'pendentes' : 'todas') 
+        : `minhas/${user.id}`;
       
-      const res = await fetch(endpoint, {
-        headers: { 'x-user-id': String(user.id) }
-      });
+      const res = await fetchWithAuth(`${API_BASE_URL}/reservas/${endpoint}`);
       const data = await res.json();
       if (!res.ok) throw new Error(data.erro || 'Erro ao carregar reservas');
       setReservas(data);
     } catch (err: any) {
       setError(err.message);
+      showToast('Erro ao carregar reservas.', 'error');
     } finally {
       setLoading(false);
     }
@@ -61,12 +59,9 @@ export const Reservas: React.FC = () => {
   const handleAprovar = async (reservaId: number) => {
     if (!window.confirm('Confirmar esta reserva por 24 horas?')) return;
     try {
-      const res = await fetch(`${API_BASE_URL}/reservas/confirmar`, {
+      const res = await fetchWithAuth(`${API_BASE_URL}/reservas/confirmar`, {
         method: 'POST',
-        headers: { 
-          'Content-Type': 'application/json',
-          'x-user-id': String(user?.id)
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ reserva_id: reservaId, autorizador_id: user?.id })
       });
       if (!res.ok) throw new Error('Erro ao confirmar');
@@ -77,14 +72,12 @@ export const Reservas: React.FC = () => {
   const handleCancelar = async (reservaId: number) => {
     if (!window.confirm('Deseja cancelar esta reserva?')) return;
     try {
-      await fetch(`${API_BASE_URL}/reservas/cancelar`, {
+      const res = await fetchWithAuth(`${API_BASE_URL}/reservas/cancelar`, {
         method: 'POST',
-        headers: { 
-          'Content-Type': 'application/json',
-          'x-user-id': String(user?.id)
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ reserva_id: reservaId, autorId: user?.id })
       });
+      if (!res.ok) throw new Error('Erro ao cancelar');
       fetchReservas();
     } catch (err: any) { alert(err.message); }
   };

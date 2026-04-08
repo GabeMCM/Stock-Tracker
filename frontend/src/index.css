@@ -249,6 +249,57 @@ body {
 }
 
 /* =========================================
+   ESTÉTICA - SCROLLBARS (CLEAN DESIGN)
+   ========================================= */
+.hide-scrollbar {
+  scrollbar-width: none !important; /* Firefox */
+  -ms-overflow-style: none !important; /* IE/Edge */
+}
+.hide-scrollbar::-webkit-scrollbar {
+  display: none !important; /* Chrome, Safari, Edge */
+  width: 0 !important;
+  height: 0 !important;
+}
+
+/* =========================================
+   ESTÉTICA - SCROLLBARS (CLEAN DESIGN)
+   ========================================= */
+.hide-scrollbar {
+  scrollbar-width: none !important; /* Firefox */
+  -ms-overflow-style: none !important; /* IE/Edge */
+}
+.hide-scrollbar::-webkit-scrollbar {
+  display: none !important; /* Chrome, Safari, Edge */
+  width: 0 !important;
+  height: 0 !important;
+}
+
+/* =========================================
+   ESTÉTICA - NORMALIZAÇÃO UPPERCASE
+   ========================================= */
+.main-content, 
+.modal-content, 
+.sidebar-drawer,
+input:not([type="password"]), 
+input:not([type="checkbox"]), 
+input:not([type="radio"]), 
+select, 
+textarea {
+  text-transform: uppercase !important;
+}
+
+/* Proteção explícita para senhas e placeholders */
+input[type="password"],
+.pass-input {
+  text-transform: none !important;
+}
+
+::placeholder {
+  text-transform: none;
+  opacity: 0.5;
+}
+
+/* =========================================
    RESPONSIVIDADE (MOBILE & TABLET)
 ========================================= */
 

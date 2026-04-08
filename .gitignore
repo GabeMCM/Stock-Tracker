@@ -12,6 +12,7 @@ frontend/dist/
 *.db
 *.sqlite
 estoque.db
+!estoque_demo.db
 estoque.db-journal
 
 # Logs

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { formatDateTimeBR } from '../utils';
 import { User, Clock, Info } from 'lucide-react';
 
 interface AuditBadgeProps {
@@ -11,21 +12,6 @@ export const AuditBadge: React.FC<AuditBadgeProps> = ({ autorNome, dataHora, lab
   const [show, setShow] = useState(false);
 
   if (!autorNome) return null;
-
-  const formatDate = (iso?: string) => {
-    if (!iso) return '—';
-    try {
-      return new Date(iso).toLocaleString('pt-BR', {
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit'
-      });
-    } catch {
-      return iso;
-    }
-  };
 
   return (
     <div style={{ position: 'relative', display: 'inline-block', marginLeft: '6px' }}>
@@ -91,7 +77,7 @@ export const AuditBadge: React.FC<AuditBadgeProps> = ({ autorNome, dataHora, lab
               <Clock size={14} color="gray" />
               <div style={{ display: 'flex', flexDirection: 'column' }}>
                 <span style={{ fontSize: '0.65rem', color: 'gray', fontWeight: 500 }}>Data/Hora</span>
-                <span style={{ fontSize: '0.85rem' }}>{formatDate(dataHora)}</span>
+                <span>{label} <strong>{autorNome || 'Manual'}</strong> em {formatDateTimeBR(dataHora)}</span>
               </div>
             </div>
           </div>

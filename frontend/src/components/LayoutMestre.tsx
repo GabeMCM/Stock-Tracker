@@ -1,17 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { NavLink } from 'react-router-dom';
 import { 
-  LayoutDashboard, PackagePlus, ClipboardList, ArrowRightLeft, 
   Lock, FileCheck, FileWarning, PackageSearch, History, 
-  RotateCcw, Settings, LogOut, Menu, X, ChevronLeft, 
-  AlertCircle, Clock, Boxes, User, Moon, Sun, Bell, CheckCircle2,
-  Package
+  RotateCcw, Settings, Menu, 
+  Boxes, User, Moon, Sun,
+  Package, Barcode, LayoutDashboard, PackagePlus, ClipboardList, ArrowRightLeft, AlertCircle
 } from 'lucide-react';
 import { ToastContainer } from './ToastContainer';
 import { useTheme } from '../hooks/useTheme';
 import { useAuth } from '../context/AuthContext';
 import { LoginModal } from './LoginModal';
-import { API_BASE_URL } from '../api';
 import { canUserAccess } from '../config/features';
 
 export const LayoutMestre: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -35,8 +33,8 @@ export const LayoutMestre: React.FC<{ children: React.ReactNode }> = ({ children
 
   return (
     <div style={{ display: 'flex', minHeight: '100vh', width: '100%' }}>
-      {/* MODAL DE AUTENTICAÇÃO */}
-      <LoginModal />
+      {/* MODAL DE AUTENTICAÇÃO BLOQUEANTE */}
+      <LoginModal show={!user} />
 
       {/* OVERLAY PARA MOBILE */}
       {isMobile && !collapsed && (
@@ -45,7 +43,7 @@ export const LayoutMestre: React.FC<{ children: React.ReactNode }> = ({ children
 
       {/* SIDEBAR */}
       <aside 
-        className={isMobile ? `sidebar-drawer ${!collapsed ? 'open' : ''}` : ''}
+        className={`${isMobile ? `sidebar-drawer ${!collapsed ? 'open' : ''}` : ''} hide-scrollbar`}
         style={{
           width: !isMobile && collapsed ? '64px' : '280px',
           minWidth: !isMobile && collapsed ? '64px' : '280px',
@@ -76,7 +74,10 @@ export const LayoutMestre: React.FC<{ children: React.ReactNode }> = ({ children
         </div>
 
         {/* NAV */}
-        <nav style={{ padding: collapsed ? '10px 8px' : '10px 16px', display: 'flex', flexDirection: 'column', gap: '2px', flex: 1, overflowY: 'auto', overflowX: 'hidden' }}>
+        <nav 
+          className="hide-scrollbar"
+          style={{ padding: collapsed ? '10px 8px' : '10px 16px', display: 'flex', flexDirection: 'column', gap: '2px', flex: 1, overflowY: 'auto', overflowX: 'hidden' }}
+        >
 
           {hasP('estoque_busca') && (
             <>
@@ -106,7 +107,9 @@ export const LayoutMestre: React.FC<{ children: React.ReactNode }> = ({ children
               {!collapsed && <SectionLabel>Lotes Auxiliares</SectionLabel>}
               {hasP('vendas_lote') && <NavItem to="/operacoes/vendas-lote" icon={<FileCheck size={18} />} label="Fechamento de Vendas" collapsed={collapsed} />}
               {hasP('conferencia_divergencia') && <NavItem to="/operacoes/conferencia" icon={<FileWarning size={18} />} label="Conferência (Divergência)" collapsed={collapsed} />}
+              {hasP('conferencia_manual') && <NavItem to="/operacoes/inventario-manual" icon={<Barcode size={18} />} label="Inventário Manual (Bipagem)" collapsed={collapsed} />}
               {hasP('organizacao_lote') && <NavItem to="/operacoes/organizacao-lote" icon={<Boxes size={18} />} label="Organização em Lote" collapsed={collapsed} />}
+              {hasP('regularizacao_fila') && <NavItem to="/operacoes/regularizacao" icon={<AlertCircle size={18} />} label="Fila de Regularização" collapsed={collapsed} />}
             </>
           )}
 
@@ -142,7 +145,9 @@ export const LayoutMestre: React.FC<{ children: React.ReactNode }> = ({ children
           justifyContent: 'space-between',
           padding: '0 24px',
           flexShrink: 0,
-          boxSizing: 'border-box'
+          boxSizing: 'border-box',
+          position: 'relative',
+          zIndex: 100 // Garante que o botão hamburguer fique acima do conteúdo da página
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
             <button
@@ -177,8 +182,6 @@ export const LayoutMestre: React.FC<{ children: React.ReactNode }> = ({ children
               {theme === 'light' ? <Moon size={16} /> : <Sun size={16} />}
             </button>
 
-            {user && <NotificacoesMenu userId={user.id} />}
-
             {user && (
               <button
                 onClick={logout}
@@ -212,107 +215,6 @@ export const LayoutMestre: React.FC<{ children: React.ReactNode }> = ({ children
     </div>
   );
 };
-
-// Componente de Notificações
-function NotificacoesMenu({ userId }: { userId: number }) {
-    const [open, setOpen] = useState(false);
-    const [notificacoes, setNotificacoes] = useState<any[]>([]);
-    
-    const fetchNotifs = async () => {
-        try {
-            const res = await fetch(`${API_BASE_URL}/reservas/notificacoes/${userId}`, {
-                headers: { 'x-user-id': String(userId) }
-            });
-            const data = await res.json();
-            if (Array.isArray(data)) setNotificacoes(data);
-        } catch (e) { console.error(e); }
-    };
-
-    const marcarLida = async (id: number) => {
-        try {
-            await fetch(`${API_BASE_URL}/reservas/notificacoes/${id}/lida`, { 
-                method: 'POST',
-                headers: { 'x-user-id': String(userId) }
-            });
-            fetchNotifs();
-        } catch (e) { console.error(e); }
-    };
-
-    useEffect(() => {
-        fetchNotifs();
-        const interval = setInterval(fetchNotifs, 60000); // 60s - otimização para hardware baixo
-        return () => clearInterval(interval);
-    }, [userId]);
-
-    const pendentes = notificacoes.filter(n => n.lida === 0);
-
-    return (
-        <div style={{ position: 'relative' }}>
-            <button 
-                onClick={() => setOpen(!open)}
-                style={{ 
-                  background: 'none', border: 'none', color: 'var(--text-dominant)', 
-                  cursor: 'pointer', display: 'flex', position: 'relative',
-                  padding: '8px', borderRadius: '50%', transition: 'background 0.2s'
-                }}
-                className="btn-notif"
-            >
-                <Bell size={20} />
-                {pendentes.length > 0 && (
-                    <span style={{ 
-                        position: 'absolute', top: '4px', right: '4px', width: '10px', height: '10px', 
-                        backgroundColor: 'var(--danger)', borderRadius: '50%', border: '2px solid var(--bg-surface)' 
-                    }} />
-                )}
-            </button>
-            {open && (
-                <div style={{ 
-                  position: 'absolute', top: '44px', right: 0, width: '320px', 
-                  backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-surface)', 
-                  borderRadius: '12px', boxShadow: '0 10px 25px rgba(0,0,0,0.15)', zIndex: 100, 
-                  padding: '0', overflow: 'hidden' 
-                }} className="animate-fade-in">
-                    <div style={{ padding: '16px', borderBottom: '1px solid var(--border-surface)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <h4 style={{ margin: 0, fontSize: '0.9rem', fontWeight: 700 }}>Notificações</h4>
-                        {pendentes.length > 0 && <span style={{ fontSize: '0.7rem', color: 'gray' }}>{pendentes.length} novas</span>}
-                    </div>
-                    <div style={{ maxHeight: '360px', overflowY: 'auto' }}>
-                        {notificacoes.length === 0 ? (
-                            <div style={{ padding: '24px', textAlign: 'center', color: 'gray', fontSize: '0.8rem' }}>Sem notificações.</div>
-                        ) : (
-                            notificacoes.map(n => (
-                                <div key={n.id} 
-                                    onClick={() => marcarLida(n.id)}
-                                    style={{ 
-                                      padding: '12px 16px', borderBottom: '1px solid var(--border-surface)', 
-                                      cursor: 'pointer', backgroundColor: n.lida ? 'transparent' : 'var(--brand-vivo-light)',
-                                      display: 'flex', gap: '12px', opacity: n.lida ? 0.7 : 1
-                                    }}
-                                    className="notif-item"
-                                >
-                                    <div style={{ marginTop: '2px' }}>
-                                        {n.tipo === 'confirmacao' ? <CheckCircle2 size={16} color="var(--success)" /> : 
-                                         n.tipo === 'expiracao' ? <Clock size={16} color="var(--danger)" /> : 
-                                         <AlertCircle size={16} color="#f59e0b" />}
-                                    </div>
-                                    <div style={{ flex: 1 }}>
-                                        <div style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-dominant)' }}>{n.titulo}</div>
-                                        <div style={{ fontSize: '0.75rem', color: 'gray', marginTop: '2px' }}>{n.mensagem}</div>
-                                        <div style={{ fontSize: '0.65rem', color: 'gray', marginTop: '4px' }}>{new Date(n.data_criacao).toLocaleString()}</div>
-                                    </div>
-                                </div>
-                            ))
-                        )}
-                    </div>
-                </div>
-            )}
-            <style>{`
-              .btn-notif:hover { background-color: var(--bg-dominant); }
-              .notif-item:hover { background-color: var(--bg-dominant); }
-            `}</style>
-        </div>
-    );
-}
 
 // ─── Sub-componentes ─────────────────────────────────────
 function SectionLabel({ children }: { children: React.ReactNode }) {

@@ -1,11 +1,11 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
 import { 
-  Download, RefreshCw, X, Loader2, ChevronDown, Filter, Search,
+  Download, RefreshCw, Loader2, Search,
   TrendingDown, TrendingUp, ShoppingCart, ArrowRightLeft, Clock, 
   CheckCircle2, GitCompareArrows, FileText, Upload, AlertTriangle
-} from 'lucide-react'; // Ícones necessários para a interface de conferência
-import { useAuth } from '../context/AuthContext';
-import { API_BASE_URL } from '../api'; // Centralização da URL da API
+} from 'lucide-react';
+import { API_BASE_URL, fetchWithAuth } from '../api';
+import { normalizeSerial } from '../utils';
 
 const API = API_BASE_URL;
 
@@ -83,7 +83,7 @@ function exportarTudo(resultado: ResultadoConferencia['resultados']) {
 
 // ─── COMPONENTE PRINCIPAL ─────────────────────────────────────────────────────
 export const Conferencia = () => {
-  const { user } = useAuth();
+  // useAuth removido por não ser necessário (RN-22)
   const [fase, setFase] = useState<'upload' | 'processing' | 'resultado'>('upload');
   const [resultado, setResultado] = useState<ResultadoConferencia | null>(null);
   const [erro, setErro] = useState<string | null>(null);
@@ -120,10 +120,9 @@ export const Conferencia = () => {
     try {
       const form = new FormData();
       form.append('arquivo', arquivo);
-      const res = await fetch(`${API}/registros/conferencia-base`, { 
+      const res = await fetchWithAuth(`${API}/registros/conferencia-base`, { 
         method: 'POST', 
-        body: form,
-        headers: { 'x-user-id': String(user?.id) }
+        body: form
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.erro || 'Erro ao processar conferência.');
@@ -361,7 +360,7 @@ export const Conferencia = () => {
             <Search size={15} style={{ position: 'absolute', left: '11px', top: '50%', transform: 'translateY(-50%)', color: 'gray' }} />
             <input
               value={busca}
-              onChange={e => setBusca(e.target.value)}
+              onChange={e => setBusca(normalizeSerial(e.target.value))}
               placeholder={`Filtrar ${catInfo.label.toLowerCase()}...`}
               style={{ width: '100%', padding: '9px 9px 9px 34px', borderRadius: '8px', border: '1.5px solid var(--border-surface)', backgroundColor: 'var(--bg-dominant)', color: 'var(--text-dominant)', outline: 'none', fontSize: '0.85rem', boxSizing: 'border-box' }}
             />

@@ -142,11 +142,14 @@ export class ImportacaoCSVService {
                                     continue;
                                 }
 
-                                // 1. Garantia RN-02 Única (O Serial não pode existir de jeito nenhum, nem no ativo nem no histórico)
-                                const entradaExistente = db.prepare('SELECT serial_item FROM tb_historico_entradas WHERE serial_item = ?').get(serial);
-                                if (entradaExistente) {
+                                // 1. Garantia RN-02 e RN-18: O Serial não pode existir no estoque ativo nem ter histórico de Venda/Transferência
+                                const ativoExistente = db.prepare('SELECT 1 FROM tb_estoque_ativo WHERE serial = ?').get(serial);
+                                const vendaExistente = db.prepare('SELECT 1 FROM tb_historico_vendas WHERE serial_item = ?').get(serial);
+                                const transExistente = db.prepare('SELECT 1 FROM tb_historico_transferencias WHERE serial_item = ?').get(serial);
+                                
+                                if (ativoExistente || vendaExistente || transExistente) {
                                     ignorados++;
-                                    continue; // Pula silenciosamente, preservando a importação do resto
+                                    continue; // RN-18: Importação não sobrescreve vendas já registradas
                                 }
 
                                 // 2. Garantia do Material (Se não tem, cria com o tipo genérico fallbackTipoId)
@@ -253,17 +256,15 @@ export class ImportacaoCSVService {
                                     continue;
                                 }
 
-                                // 2. O Local Informado Existe? Se não, Crie
+                                // 2. O Local Informado Existe? (RN-05 - Deve ser pré-cadastrado)
                                 let local = db.prepare('SELECT id FROM tb_locais_armazenamento WHERE nome = ?').get(nomeLocal) as any;
-                                let localId;
-
+                                
                                 if (!local) {
-                                    const res = db.prepare('INSERT INTO tb_locais_armazenamento (nome) VALUES (?)').run(nomeLocal);
-                                    localId = res.lastInsertRowid;
-                                    locaisCriados++;
-                                } else {
-                                    localId = local.id;
+                                    preRequisitosFalhos++; // Local não existe (RN-05: não permitido cadastrar local livre)
+                                    continue;
                                 }
+                                
+                                let localId = local.id;
                                 
                                 // 3. Execução Silenciosa da Correção de Local
                                 db.prepare('UPDATE tb_estoque_ativo SET local_id = ? WHERE serial = ?').run(localId, serial);

@@ -1,6 +1,7 @@
 import express, { Request, Response } from 'express';
 import db from '../database/db';
 import { checkPermission } from '../middleware/authMiddleware';
+import { uppercaseMiddleware } from '../middleware/uppercaseMiddleware';
 import { SQLiteBaseAdapter } from '../adapters/SQLiteBaseAdapter';
 import { SQLiteEstoqueAdapter } from '../adapters/SQLiteEstoqueAdapter';
 import { 
@@ -10,11 +11,79 @@ import {
 
 import multer from 'multer';
 import { ImportacaoCSVService } from '../domain/services/ImportacaoCSVService';
+import { FechamentoVendasService } from '../domain/services/FechamentoVendasService';
 
 const upload = multer({ storage: multer.memoryStorage() });
 const importacaoCSV = new ImportacaoCSVService();
+const fechamentoVendas = new FechamentoVendasService();
 
 const router = express.Router();
+
+/**
+ * FECHAMENTO DE VENDAS EM LOTE (Aparelhos, Acessórios, SIMCards)
+ * Restrito: Somente quem pode registrar vendas (ADM/GERENTE)
+ * Nota: Declarado ANTES dos middlewares globais para evitar interferência no Multer.
+ */
+router.post('/venda-lote-relatorios', checkPermission('VENDAS_LOTE'), upload.single('arquivo'), async (req: Request, res: Response) => {
+    try {
+        if (!req.file) throw new Error("Arquivo não enviado.");
+        const { tipoRelatorio, autorId } = req.body;
+
+        if (!['APARELHO', 'ACESSORIO', 'SIMCARD'].includes(tipoRelatorio)) {
+            throw new Error("Tipo de relatório inválido.");
+        }
+
+        const resultado = await fechamentoVendas.processarRelatorioVenda(req.file.buffer, tipoRelatorio, autorId);
+        res.status(200).json(resultado);
+    } catch (err: any) {
+        res.status(400).json({ erro: err.message });
+    }
+});
+
+/**
+ * GESTÃO DA FILA DE REGULARIZAÇÃO (DIVERGÊNCIAS)
+ */
+router.get('/regularizacao/fila', checkPermission('estoque_busca'), async (req: Request, res: Response) => {
+    try {
+        const rows = db.prepare(`
+            SELECT f.*, c.nome as colaborador_nome
+            FROM tb_fila_regularizacao f
+            LEFT JOIN tb_colaboradores c ON c.id = f.contexto_id AND f.contexto_tipo = 'COLABORADOR'
+            ORDER BY 
+              CASE WHEN f.origem_fluxo = 'SOLICITACAO' THEN 0 ELSE 1 END,
+              f.data_identificacao DESC
+        `).all();
+        res.json(rows);
+    } catch (err: any) {
+        res.status(500).json({ erro: err.message });
+    }
+});
+
+router.delete('/regularizacao/fila/:serial', checkPermission('estoque_busca'), async (req: Request, res: Response) => {
+    try {
+        const { serial } = req.params;
+        db.prepare(`DELETE FROM tb_fila_regularizacao WHERE serial = ?`).run(serial);
+        res.status(200).json({ mensagem: "Item removido da fila." });
+    } catch (err: any) {
+        res.status(500).json({ erro: err.message });
+    }
+});
+
+router.post('/regularizacao/fila', checkPermission('estoque_busca'), async (req: Request, res: Response) => {
+    try {
+        const { serial, origem, detalhe, tipo, contexto_id, contexto_tipo } = req.body;
+        db.prepare(`
+            INSERT OR IGNORE INTO tb_fila_regularizacao (serial, origem_fluxo, detalhe_vendedor, tipo_item, contexto_id, contexto_tipo)
+            VALUES (?, ?, ?, ?, ?, ?)
+        `).run(serial, origem, detalhe, tipo || null, contexto_id || null, contexto_tipo || null);
+        res.status(201).json({ mensagem: "Item adicionado à fila." });
+    } catch (err: any) {
+        res.status(500).json({ erro: err.message });
+    }
+});
+
+// Aplicar normalização UPPERCASE em todas as entradas de dados (exceto senhas, tratadas no middleware)
+router.use(uppercaseMiddleware);
 
 // Lógicas limpas de Estoque Ativo transacional (Hexagonal Pattern / Clean)
 const transactionAdapter = new SQLiteEstoqueAdapter();
@@ -46,7 +115,7 @@ const EstoqueAtivoRepo = new SQLiteBaseAdapter<IEstoqueAtivo>('tb_estoque_ativo'
  *       200:
  *         description: Consulta efetuada
  */
-router.get('/estoque', async (req: Request, res: Response) => {
+router.get('/estoque', checkPermission('estoque_busca'), async (req: Request, res: Response) => {
     try {
         const rows = db.prepare(`
             SELECT ea.*, m.descricao as material_descricao, l.nome as local_nome, s.nome_status as status_nome, 
@@ -289,7 +358,19 @@ router.post('/estoque/alterar-local', checkPermission('entrada_executar'), async
         if (!serial) throw new Error("Serial não informado.");
         
         await transactionAdapter.registrarAlteracaoLocal(serial, novoLocalId, colab_id, autor_id);
-        res.status(201).json({ message: "Localização do item atualizada com sucesso!" });
+        
+        // Buscar info do material para feedback visual no frontend
+        const info = db.prepare(`
+            SELECT m.descricao 
+            FROM tb_estoque_ativo ea 
+            JOIN tb_materiais m ON ea.sku_codigo = m.sku_codigo 
+            WHERE ea.serial = ?
+        `).get(serial) as { descricao: string };
+
+        res.status(201).json({ 
+            message: "Localização atualizada!",
+            material: info?.descricao || "Material identificado"
+        });
     } catch(err: any) { 
         res.status(400).json({erro: err.message});
     }
@@ -340,6 +421,7 @@ router.get('/solicitacoes/abertas', checkPermission('estoque_busca'), async (req
             LEFT JOIN tb_materiais m ON m.sku_codigo = ea.sku_codigo
             LEFT JOIN tb_colaboradores c ON c.id = sr.colaborador_retirou_id
             LEFT JOIN tb_colaboradores a ON a.id = sr.autor_operacao_id
+            WHERE sr.id = (SELECT MAX(id) FROM tb_solicitacoes_retirada WHERE serial_item = sr.serial_item)
             ORDER BY sr.data_hora_retirada ASC
         `).all();
         res.json(rows);
@@ -371,7 +453,7 @@ router.get('/solicitacoes/abertas', checkPermission('estoque_busca'), async (req
  *       201:
  *         description: Item alterado para Em Trânsito e Lançado no histórico.
  */
-router.post('/estoque/retirada', async (req: Request, res: Response) => {
+router.post('/estoque/retirada', checkPermission('saida_executar'), async (req: Request, res: Response) => {
     try {
         const { serial, colab_id } = req.body;
         await transactionAdapter.registrarRetirada(serial, colab_id);
@@ -410,51 +492,13 @@ router.post('/estoque/retirada', async (req: Request, res: Response) => {
  *       201:
  *         description: Todos os itens movidos para Em Trânsito.
  */
-router.post('/estoque/retirada-lote', async (req: Request, res: Response) => {
+router.post('/estoque/retirada-lote', checkPermission('saida_executar'), async (req: Request, res: Response) => {
     try {
         const { seriais, colab_id, autor_id } = req.body;
-
-        if (!Array.isArray(seriais) || seriais.length === 0)
-            throw new Error('O campo "seriais" deve ser um array não vazio.');
-        if (!colab_id)
-            throw new Error('O campo "colab_id" é obrigatório (RN-14).');
-
-        // db já importado estaticamente no topo do arquivo
-
-        // RN-12: transação única — todos os seriais entram ou nenhum entra
-        const processados: string[] = [];
-
-        db.transaction(() => {
-            for (const serial of seriais) {
-                // RN-07: somente disponíveis podem ser retirados
-                const item = db.prepare(
-                    'SELECT serial, status_id FROM tb_estoque_ativo WHERE serial = ?'
-                ).get(serial) as { serial: string; status_id: number } | undefined;
-
-                if (!item) {
-                    throw new Error(`Serial "${serial}" não encontrado no estoque ativo.`);
-                }
-                if (item.status_id !== 1) {
-                    throw new Error(`Serial "${serial}" não está disponível para retirada (status atual: ${item.status_id}). RN-07.`);
-                }
-
-                // Move para Em Trânsito (status 2)
-                db.prepare('UPDATE tb_estoque_ativo SET status_id = 2 WHERE serial = ?').run(serial);
-
-                // RN-26: log na tb_solicitacoes_retirada — o trigger trg_audit_retirada popula a auditoria automaticamente
-                db.prepare(
-                    'INSERT INTO tb_solicitacoes_retirada (serial_item, colaborador_retirou_id, autor_operacao_id) VALUES (?, ?, ?)'
-                ).run(serial, colab_id, autor_id || null);
-
-                processados.push(serial);
-            }
-        })();
-
-        res.status(201).json({
-            message: `Solicitação registrada. ${processados.length} item(s) em trânsito.`,
-            processados,
-            total: processados.length
-        });
+        if (!Array.isArray(seriais) || seriais.length === 0) throw new Error('O campo "seriais" deve ser um array não vazio.');
+        
+        await transactionAdapter.registrarRetiradaLote(seriais, colab_id, autor_id);
+        res.status(201).json({ message: `Solicitação registrada. ${seriais.length} item(s) agora estão em trânsito.` });
     } catch(err: any) { res.status(400).json({ erro: err.message }) }
 });
 
@@ -495,50 +539,14 @@ const HistoricoTransferenciasRepo = new SQLiteBaseAdapter<IHistoricoTransferenci
  *       201:
  *         description: Itens removidos do estoque ativo e registrados no histórico de transferências.
  */
-router.post('/estoque/transferencia-lote', async (req: Request, res: Response) => {
+router.post('/estoque/transferencia-lote', checkPermission('saida_executar'), async (req: Request, res: Response) => {
     try {
         const { seriais, hub_destino, colab_id, autor_id } = req.body;
+        if (!Array.isArray(seriais) || seriais.length === 0) throw new Error('O campo "seriais" deve ser um array não vazio.');
+        if (!hub_destino?.trim()) throw new Error('O campo "hub_destino" é obrigatório.');
 
-        if (!Array.isArray(seriais) || seriais.length === 0)
-            throw new Error('O campo "seriais" deve ser um array não vazio.');
-        if (!hub_destino?.trim())
-            throw new Error('O campo "hub_destino" é obrigatório.');
-        if (!colab_id)
-            throw new Error('O campo "colab_id" é obrigatório.');
-
-        const processados: string[] = [];
-
-        // RN-09: Transação única — todos entram ou nenhum entra
-        db.transaction(() => {
-            for (const serial of seriais) {
-                // RN-08: somente disponíveis podem ser transferidos
-                const item = db.prepare(
-                    'SELECT serial, sku_codigo, status_id FROM tb_estoque_ativo WHERE serial = ?'
-                ).get(serial) as { serial: string; sku_codigo: string; status_id: number } | undefined;
-
-                if (!item)
-                    throw new Error(`Serial "${serial}" não encontrado no estoque ativo.`);
-                if (item.status_id !== 1)
-                    throw new Error(`Serial "${serial}" não está Disponível para transferência (status_id: ${item.status_id}). RN-08.`);
-
-                // Remove do ativo (RN-09: irreversível)
-                db.prepare('DELETE FROM tb_estoque_ativo WHERE serial = ?').run(serial);
-
-                // Lança no histórico (trigger de auditoria dispara automaticamente)
-                db.prepare(
-                    'INSERT INTO tb_historico_transferencias (serial_item, sku_codigo, hub_destino, colaborador_transferencia_id, autor_operacao_id) VALUES (?, ?, ?, ?, ?)'
-                ).run(serial, item.sku_codigo, hub_destino.trim(), colab_id, autor_id || null);
-
-                processados.push(serial);
-            }
-        })();
-
-        res.status(201).json({
-            message: `Transferência registrada. ${processados.length} item(s) enviados para "${hub_destino}".`,
-            processados,
-            hub_destino,
-            total: processados.length
-        });
+        await transactionAdapter.registrarTransferenciaLote(seriais, hub_destino.trim(), colab_id, autor_id);
+        res.status(201).json({ message: `Transferência registrada para "${hub_destino}". ${seriais.length} item(s) removidos.` });
     } catch(err: any) { res.status(400).json({ erro: err.message }) }
 });
 
@@ -624,7 +632,7 @@ router.get('/historico-devolucoes', checkPermission('estoque_busca'), async (req
  *       201:
  *         description: Regressão validada para estoque ativo.
  */
-router.post('/estoque/devolucao', async (req: Request, res: Response) => {
+router.post('/estoque/devolucao', checkPermission('entrada_executar'), async (req: Request, res: Response) => {
     try {
         const { serial, numVenda, colab_id, autor_id } = req.body;
         await transactionAdapter.registrarDevolucao(serial, numVenda, colab_id, autor_id);
@@ -662,7 +670,7 @@ router.post('/estoque/devolucao', async (req: Request, res: Response) => {
  *       201:
  *         description: Excluido do estoque, repassado para log de transferência.
  */
-router.post('/estoque/transferencia', async (req: Request, res: Response) => {
+router.post('/estoque/transferencia', checkPermission('saida_executar'), async (req: Request, res: Response) => {
     try {
         const { serial, destino, colab_id } = req.body;
         await transactionAdapter.registrarTransferencia(serial, destino, colab_id);
@@ -696,7 +704,7 @@ router.post('/estoque/transferencia', async (req: Request, res: Response) => {
  *       201:
  *         description: Relatório da carga exibindo transferidos RPAR e ignorados (RN-02).
  */
-router.post('/estoque/importar-carga', upload.single('file'), async (req: Request, res: Response) => {
+router.post('/estoque/importar-carga', checkPermission('entrada_executar'), upload.single('file'), async (req: Request, res: Response) => {
     try {
         if (!req.file) throw new Error("Nenhum arquivo CSV anexado na requisição.");
         
@@ -728,7 +736,7 @@ router.post('/estoque/importar-carga', upload.single('file'), async (req: Reques
  *       201:
  *         description: Relatório da injeção de locais no estoque ativo.
  */
-router.post('/estoque/importar-locais', upload.single('file'), async (req: Request, res: Response) => {
+router.post('/estoque/importar-locais', checkPermission('cadastros_sistema'), upload.single('file'), async (req: Request, res: Response) => {
     try {
         if (!req.file) throw new Error("Nenhum arquivo CSV anexado na requisição.");
         const relatorio = await importacaoCSV.importarAtualizacaoLocaisCsv(req.file.buffer);
@@ -745,7 +753,7 @@ router.post('/estoque/importar-locais', upload.single('file'), async (req: Reque
  *       200:
  *         description: Relatório rápido de KPIs de Alerta.
  */
-router.get('/dashboard/insights', async (req: Request, res: Response) => {
+router.get('/dashboard/insights', checkPermission('dashboard'), async (req: Request, res: Response) => {
     try {
         // db já importado estaticamente no topo do arquivo
         
@@ -773,12 +781,18 @@ router.get('/dashboard/insights', async (req: Request, res: Response) => {
             'SELECT COUNT(*) as count FROM tb_estoque_ativo WHERE status_id = 4'
         ).get() as {count: number};
 
+        // NOVA CONTAGEM: Fila de Regularização (Sobras/Divergências)
+        const filaRegularizacao = db.prepare(
+            'SELECT COUNT(*) as count FROM tb_fila_regularizacao'
+        ).get() as {count: number};
+
         res.status(200).json({ 
             alertas: {
                 semPrateleira: semLocal?.count || 0,
                 solicitacoesAtrasadas: retiradasVencidasQuery?.count || 0,
                 reservasPendentes: reservasPendentes?.count || 0,
-                reservasAtivas: reservasAtivas?.count || 0
+                reservasAtivas: reservasAtivas?.count || 0,
+                filaRegularizacao: filaRegularizacao?.count || 0
             }
         });
     } catch(err: any) { res.status(500).json({erro: err.message}) }

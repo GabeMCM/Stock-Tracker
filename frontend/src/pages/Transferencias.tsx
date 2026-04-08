@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { ArrowRightLeft, Barcode, Building2, Trash2, CheckCircle, XCircle, Loader2, User } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { API_BASE_URL } from '../api';
+import { API_BASE_URL, fetchWithAuth } from '../api';
+import { normalizeSerial } from '../utils';
 
 const API = API_BASE_URL;
 
@@ -51,11 +52,10 @@ export const Transferencias = () => {
     setLoading(true);
     setErroGeral('');
     try {
-      const res = await fetch(`${API}/registros/estoque/transferencia-lote`, {
+      const res = await fetchWithAuth(`${API}/registros/estoque/transferencia-lote`, {
         method: 'POST',
         headers: { 
-          'Content-Type': 'application/json',
-          'x-user-id': String(user?.id)
+          'Content-Type': 'application/json'
         },
         body: JSON.stringify({
           seriais: seriais.map(s => s.serial),
@@ -184,7 +184,7 @@ export const Transferencias = () => {
               <input
                 ref={inputRef}
                 value={inputSerial}
-                onChange={e => setInputSerial(e.target.value)}
+                onChange={e => setInputSerial(normalizeSerial(e.target.value))}
                 onKeyDown={e => e.key === 'Enter' && adicionarSerial()}
                 placeholder="Serial + Enter"
                 disabled={loading}

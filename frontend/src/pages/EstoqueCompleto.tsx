@@ -7,11 +7,12 @@ import {
 
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { API_BASE_URL } from '../api';
+import { API_BASE_URL, fetchWithAuth } from '../api';
 const API = API_BASE_URL;
 import { ModalEntrada } from '../components/ModalEntrada';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { canUserAccess } from '../config/features';
+import { normalizeSerial } from '../utils';
 const PER_PAGE = 50;
 
 interface EstoqueItem {
@@ -79,11 +80,11 @@ export const EstoqueCompleto = () => {
     setLoading(true);
     try {
       const [r1, r2, r3, r4, r5] = await Promise.all([
-        fetch(`${API}/registros/estoque`, { headers: { 'x-user-id': String(user?.id) } }),
-        fetch(`${API}/cadastros/materiais`, { headers: { 'x-user-id': String(user?.id) } }),
-        fetch(`${API}/cadastros/tipos-materiais`, { headers: { 'x-user-id': String(user?.id) } }),
-        fetch(`${API}/cadastros/locais`, { headers: { 'x-user-id': String(user?.id) } }),
-        fetch(`${API}/cadastros/colaboradores`, { headers: { 'x-user-id': String(user?.id) } }),
+        fetchWithAuth(`${API}/registros/estoque`),
+        fetchWithAuth(`${API}/cadastros/materiais`),
+        fetchWithAuth(`${API}/cadastros/tipos-materiais`),
+        fetchWithAuth(`${API}/cadastros/locais`),
+        fetchWithAuth(`${API}/cadastros/colaboradores`),
       ]);
       const [d1, d2, d3, d4, d5] = await Promise.all([r1.json(), r2.json(), r3.json(), r4.json(), r5.json()]);
       setItems(Array.isArray(d1) ? d1 : []);
@@ -125,12 +126,8 @@ export const EstoqueCompleto = () => {
         payload.autorizador_id = user?.id;
       }
 
-      const res = await fetch(endpoint, {
+      const res = await fetchWithAuth(endpoint, {
         method: 'POST',
-        headers: { 
-          'Content-Type': 'application/json',
-          'x-user-id': String(user?.id)
-        },
         body: JSON.stringify(payload)
       });
       const data = await res.json();
@@ -149,12 +146,8 @@ export const EstoqueCompleto = () => {
   const handleUpdateLocal = async (serial: string) => {
     setLoadingLocal(true);
     try {
-      const res = await fetch(`${API}/registros/estoque/alterar-local`, {
+      const res = await fetchWithAuth(`${API}/registros/estoque/alterar-local`, {
         method: 'POST',
-        headers: { 
-            'Content-Type': 'application/json',
-            'x-user-id': String(user?.id) 
-        },
         body: JSON.stringify({ 
             serial, 
             novoLocalId: selectedLocalId === '' ? null : selectedLocalId,
@@ -228,7 +221,7 @@ export const EstoqueCompleto = () => {
       <div style={{ display: 'flex', gap: '12px', marginBottom: '24px', flexWrap: 'wrap', alignItems: 'center' }}>
         <div style={{ flex: 1, minWidth: isMobile ? '100%' : '280px', position: 'relative' }}>
           <Search size={17} style={{ position: 'absolute', left: '13px', top: '50%', transform: 'translateY(-50%)', color: 'gray' }} />
-          <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Buscar por Serial, SKU ou Nome..."
+          <input value={busca} onChange={e => setBusca(normalizeSerial(e.target.value))} placeholder="Buscar por Serial, SKU ou Nome..."
             style={{ width: '100%', padding: '11px 12px 11px 40px', borderRadius: '10px', border: '1.5px solid var(--border-surface)', backgroundColor: 'var(--bg-surface)', color: 'var(--text-dominant)', fontFamily: 'Inter', fontSize: '0.9rem', outline: 'none', boxSizing: 'border-box' }} />
         </div>
         <div style={{ display: 'flex', gap: '8px', width: isMobile ? '100%' : 'auto' }}>
@@ -387,7 +380,7 @@ export const EstoqueCompleto = () => {
         .btn-table-action:hover { background-color: var(--bg-dominant); }
       `}</style>
 
-      <ModalEntrada show={showModal} onClose={() => setShowModal(false)} materiais={materiais} tipos={tipos} onSuccess={fetchData} />
+      <ModalEntrada show={showModal} onClose={() => setShowModal(false)} onSuccess={fetchData} />
       
       <ConfirmModal 
         show={showConfirmReserva}

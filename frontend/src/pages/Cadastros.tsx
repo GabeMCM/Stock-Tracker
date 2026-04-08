@@ -1,12 +1,12 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Plus, Trash2, Loader2, Settings, MapPin, Package, Users, Briefcase, RefreshCw, Eye, EyeOff, Pencil, Check, X, Lock, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { API_BASE_URL } from '../api';
+import { useToast } from '../context/ToastContext';
+import { API_BASE_URL, fetchWithAuth } from '../api';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { SYSTEM_FEATURES } from '../config/features';
 
 const API = `${API_BASE_URL}/cadastros`;
-
-import { SYSTEM_FEATURES } from '../config/features';
 
 type TabId = 'tipos' | 'locais' | 'materiais' | 'cargos' | 'colaboradores' | 'permissions';
 
@@ -206,6 +206,7 @@ function AddForm({ tab, tipos, cargos, onSubmit, submitting, isMobile }: {
 // ─── MAIN PAGE ────────────────────────────────────────────
 export const Cadastros = () => {
   const { user } = useAuth();
+  const { showToast } = useToast();
   const [activeTab, setActiveTab] = useState<TabId>('tipos');
   const [data, setData] = useState<Record<TabId, any[]>>({ tipos: [], locais: [], materiais: [], cargos: [], colaboradores: [], permissions: [] });
   const [loadingTab, setLoadingTab] = useState(false);
@@ -230,27 +231,30 @@ export const Cadastros = () => {
   };
 
   const fetchTab = useCallback(async (tab: TabId) => {
-    // Se já temos dados para esta aba e NÃO estamos salvando nada, usamos o cache
-    const isSaving = submitting || savingEdit;
-    if (data[tab].length > 0 && !isSaving) {
-       if (data.tipos.length > 0 && data.cargos.length > 0) return;
-    }
-
     setLoadingTab(true);
+    const isSaving = submitting || savingEdit;
+    
+    // Simplificando a lógica: sempre busca a aba ativa ou se algo foi salvo.
+    // Tipos e Cargos são dependências comuns para Materiais e Colaboradores.
     const toFetch = new Set([tab, 'tipos' as TabId, 'cargos' as TabId]);
-    const needed = [...toFetch].filter(t => data[t].length === 0 || t === tab || isSaving);
+    const needed = Array.from(toFetch);
 
-    await Promise.all(needed.map(async t => {
-      try {
-        const res = await fetch(`${API}/${endpointMap[t]}`, {
-          headers: { 'x-user-id': String(user?.id) }
-        });
+    try {
+      await Promise.all(needed.map(async t => {
+        const ep = t === 'permissions' ? 'cargos' : endpointMap[t];
+        const res = await fetchWithAuth(`${API}/${ep}`);
         const json = await res.json();
-        setData(prev => ({ ...prev, [t]: Array.isArray(json) ? json : [] }));
-      } catch { /* silencioso */ }
-    }));
-    setLoadingTab(false);
-  }, [user?.id, data, submitting, savingEdit]);
+        if (res.ok) {
+          setData(prev => ({ ...prev, [t]: Array.isArray(json) ? json : [] }));
+        }
+      }));
+    } catch { 
+      showToast('Erro ao carregar dados da aba.', 'error');
+    } finally {
+      setLoadingTab(false);
+    }
+    // Removido 'data' daqui para quebrar o loop infinito
+  }, [submitting, savingEdit, showToast]);
 
   useEffect(() => {
     if (activeTab === 'permissions') {
@@ -274,12 +278,8 @@ export const Cadastros = () => {
         tab === 'colaboradores'? { nome: vals.nome, cargo_id: Number(vals.cargo_id), senha: vals.senha } :
                                  { nome: vals.nome };
 
-      const res = await fetch(`${API}/${endpointMap[tab]}`, {
+      const res = await fetchWithAuth(`${API}/${endpointMap[tab]}`, {
         method: 'POST',
-        headers: { 
-          'Content-Type': 'application/json',
-          'x-user-id': String(user?.id)
-        },
         body: JSON.stringify(payload),
       });
       const json = await res.json();
@@ -300,12 +300,8 @@ export const Cadastros = () => {
         tab === 'colaboradores'? { nome: vals.nome, cargo_id: Number(vals.cargo_id), ...(vals.senha ? { senha: vals.senha } : {}) } :
                                  { nome: vals.nome };
 
-      const res = await fetch(`${API}/${ep}`, {
+      const res = await fetchWithAuth(`${API}/${ep}`, {
         method: 'PUT',
-        headers: { 
-          'Content-Type': 'application/json',
-          'x-user-id': String(user?.id)
-        },
         body: JSON.stringify(payload),
       });
       const json = await res.json();
@@ -322,10 +318,7 @@ export const Cadastros = () => {
     const tab = activeTab;
     const ep = tab === 'materiais' ? `materiais/${itemToDelete}` : `${endpointMap[tab]}/${itemToDelete}`;
     try {
-      const res = await fetch(`${API}/${ep}`, { 
-        method: 'DELETE',
-        headers: { 'x-user-id': String(user?.id) }
-      });
+      const res = await fetchWithAuth(`${API}/${ep}`, { method: 'DELETE' });
       const json = await res.json();
       if (!res.ok) throw new Error(json.erro || 'Erro ao remover item');
       showFeedback('ok', json.message);
@@ -334,24 +327,11 @@ export const Cadastros = () => {
     setItemToDelete(null);
   };
 
-  const displayConfig: Record<string, { labelKey: string; idKey: string }> = {
-    tipos:         { labelKey: 'nome',      idKey: 'id' },
-    locais:        { labelKey: 'nome',      idKey: 'id' },
-    cargos:        { labelKey: 'nome',      idKey: 'id' },
-    materiais:     { labelKey: 'descricao', idKey: 'sku_codigo' },
-    colaboradores: { labelKey: 'nome',      idKey: 'id' },
-    permissions:   { labelKey: 'nome',      idKey: 'id' },
-  };
-
   const handleUpdateCargoPerms = async (cargoId: number, perms: string) => {
     setSavingEdit(true);
     try {
-      const res = await fetch(`${API}/cargos/${cargoId}`, {
+      const res = await fetchWithAuth(`${API}/cargos/${cargoId}`, {
         method: 'PUT',
-        headers: { 
-          'Content-Type': 'application/json',
-          'x-user-id': String(user?.id)
-        },
         body: JSON.stringify({ permissoes: perms }),
       });
       const json = await res.json();
@@ -363,6 +343,14 @@ export const Cadastros = () => {
   };
 
   const items = data[activeTab];
+  const displayConfig: Record<string, { labelKey: string; idKey: string }> = {
+    tipos:         { labelKey: 'nome',      idKey: 'id' },
+    locais:        { labelKey: 'nome',      idKey: 'id' },
+    cargos:        { labelKey: 'nome',      idKey: 'id' },
+    materiais:     { labelKey: 'descricao', idKey: 'sku_codigo' },
+    colaboradores: { labelKey: 'nome',      idKey: 'id' },
+    permissions:   { labelKey: 'nome',      idKey: 'id' },
+  };
   const { labelKey, idKey } = displayConfig[activeTab];
 
   return (
@@ -379,7 +367,7 @@ export const Cadastros = () => {
         </div>
       </div>
 
-      {/* TOAST */}
+      {/* FEEDBACK */}
       {feedback && (
         <div style={{
           padding: '12px 18px', borderRadius: '8px', marginBottom: '20px', fontSize: '0.9rem', fontWeight: 500,
@@ -438,7 +426,6 @@ export const Cadastros = () => {
           />
         ) : (
           <>
-            {/* FORM ADIÇÃO */}
             <AddForm
               key={activeTab}
               tab={activeTab}
@@ -449,7 +436,6 @@ export const Cadastros = () => {
               isMobile={isMobile}
             />
 
-            {/* LISTA */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '16px' }}>
               {loadingTab && <div style={{ textAlign: 'center', padding: '20px', color: 'gray' }}><Loader2 size={20} className="spin" /></div>}
               {!loadingTab && items.length === 0 && <p style={{ color: 'gray', fontSize: '0.9rem' }}>Nenhum registro encontrado.</p>}
@@ -487,7 +473,6 @@ export const Cadastros = () => {
         )}
       </div>
 
-      {/* ConfirmModal para Exclusão Premium */}
       <ConfirmModal
         show={showConfirm}
         onClose={() => {
@@ -520,15 +505,15 @@ function PermissionsManager({ cargos, onSave, saving }: {
       if (firstNonTotal) {
         setSelectedCargoId(firstNonTotal.id);
         const p = firstNonTotal.permissoes ? String(firstNonTotal.permissoes).split(',') : [];
-        setSelectedPerms(p);
+        setSelectedPerms(p.map(s => s.trim()));
       }
     }
   }, [cargos, selectedCargoId]);
 
   const handleSelectCargo = (cargo: any) => {
     setSelectedCargoId(cargo.id);
-    const p = cargo.permissoes ? cargo.permissoes.split(',') : [];
-    setSelectedPerms(p);
+    const p = cargo.permissoes ? String(cargo.permissoes).split(',') : [];
+    setSelectedPerms(p.map(s => s.trim()));
   };
 
   const togglePerm = (id: string) => {
@@ -539,8 +524,6 @@ function PermissionsManager({ cargos, onSave, saving }: {
 
   const currentCargo = cargos.find((c: any) => c.id === selectedCargoId);
   const isTotal = currentCargo?.permissoes === 'TOTAL';
-
-  // Agrupamento por categorias com verificação de segurança
   const safeFeatures = Array.isArray(SYSTEM_FEATURES) ? SYSTEM_FEATURES : [];
   const categories = Array.from(new Set(safeFeatures.map(f => f.categoria)));
 
@@ -548,7 +531,7 @@ function PermissionsManager({ cargos, onSave, saving }: {
     return (
       <div style={{ padding: '40px', textAlign: 'center', color: 'gray' }}>
         <Loader2 size={32} className="spin" style={{ marginBottom: '16px' }} />
-        <p>Carregando lista de cargos para configuração...</p>
+        <p>Carregando lista de cargos...</p>
       </div>
     );
   }
@@ -556,20 +539,16 @@ function PermissionsManager({ cargos, onSave, saving }: {
   return (
     <div style={{ marginTop: '20px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
       <div style={{ padding: '16px', backgroundColor: 'var(--bg-dominant)', borderRadius: '12px', border: '1px solid var(--border-surface)' }}>
-        <label style={{ fontSize: '0.85rem', fontWeight: 600, color: 'gray', display: 'block', marginBottom: '8px' }}>Selecione o Cargo para Configurar:</label>
+        <label style={{ fontSize: '0.85rem', fontWeight: 600, color: 'gray', display: 'block', marginBottom: '8px' }}>Selecione o Cargo:</label>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
           {cargos.map((c: any) => (
-            <button 
-              key={c.id}
-              onClick={() => handleSelectCargo(c)}
-              style={{
+            <button key={c.id} onClick={() => handleSelectCargo(c)} style={{
                 padding: '8px 16px', borderRadius: '20px', border: '1px solid var(--border-surface)',
                 backgroundColor: selectedCargoId === c.id ? 'var(--brand-vivo)' : 'transparent',
                 color: selectedCargoId === c.id ? '#fff' : 'var(--text-dominant)',
                 fontSize: '0.85rem', fontWeight: 600, cursor: 'pointer', transition: 'all 0.2s'
-              }}
-            >
-              {c?.nome || 'Cargo sem nome'} {c.permissoes === 'TOTAL' && '⭐️'}
+            }}>
+              {c?.nome || 'Cargo'} {c.permissoes === 'TOTAL' && '⭐️'}
             </button>
           ))}
         </div>
@@ -579,21 +558,16 @@ function PermissionsManager({ cargos, onSave, saving }: {
         <div className="animate-fade-in">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
             <div style={{ flex: 1 }}>
-              <h3 style={{ margin: 0, fontSize: '1.1rem' }}>Permissões de {currentCargo?.nome || 'Cargo Selecionado'}</h3>
-              <p style={{ margin: 0, fontSize: '0.85rem', color: 'gray' }}>Marque as telas e fluxos que este cargo pode acessar.</p>
+              <h3 style={{ margin: 0, fontSize: '1.1rem' }}>Permissões de {currentCargo?.nome}</h3>
+              <p style={{ margin: 0, fontSize: '0.85rem', color: 'gray' }}>Configure os acessos deste cargo.</p>
             </div>
             {!isTotal && (
-              <button 
-                onClick={() => onSave(selectedCargoId, selectedPerms.join(','))}
-                disabled={saving}
-                style={{
+              <button onClick={() => onSave(selectedCargoId, selectedPerms.join(','))} disabled={saving} style={{
                   padding: '10px 20px', borderRadius: '8px', backgroundColor: 'var(--brand-vivo)',
                   color: '#fff', border: 'none', fontWeight: 700, cursor: 'pointer',
-                  display: 'flex', alignItems: 'center', gap: '8px', whiteSpace: 'nowrap', marginLeft: '10px'
-                }}
-              >
-                {saving ? <Loader2 size={16} className="spin" /> : <ShieldCheck size={18} />}
-                Salvar Acessos
+                  display: 'flex', alignItems: 'center', gap: '8px'
+              }}>
+                {saving ? <Loader2 size={16} className="spin" /> : <ShieldCheck size={18} />} Salvar Acessos
               </button>
             )}
           </div>
@@ -601,8 +575,8 @@ function PermissionsManager({ cargos, onSave, saving }: {
           {isTotal ? (
             <div style={{ padding: '40px', textAlign: 'center', backgroundColor: 'var(--bg-dominant)', borderRadius: '12px', border: '1px dashed var(--brand-vivo)' }}>
               <ShieldCheck size={48} color="var(--brand-vivo)" style={{ marginBottom: '16px', opacity: 0.5 }} />
-              <h4 style={{ margin: '0 0 8px 0' }}>Super Administrador (TOTAL)</h4>
-              <p style={{ margin: 0, color: 'gray', fontSize: '0.9rem' }}>Este cargo possui acesso irrestrito a todas as funcionalidades do sistema e não pode ser limitado.</p>
+              <h4>Super Administrador (TOTAL)</h4>
+              <p style={{ color: 'gray', fontSize: '0.9rem' }}>Acesso irrestrito a todas as funcionalidades.</p>
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
@@ -613,20 +587,16 @@ function PermissionsManager({ cargos, onSave, saving }: {
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: '10px' }}>
                     {safeFeatures.filter(f => f.categoria === cat).map(feature => (
-                      <div 
-                        key={feature.id}
-                        onClick={() => togglePerm(feature.id)}
-                        style={{
-                          padding: '12px', borderRadius: '10px', border: '1.2px solid var(--border-surface)',
-                          backgroundColor: selectedPerms.includes(feature.id) ? 'var(--brand-vivo-light)' : 'transparent',
-                          cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '12px',
-                          transition: 'all 0.2s', borderColor: selectedPerms.includes(feature.id) ? 'var(--brand-vivo)' : 'var(--border-surface)'
-                        }}
-                      >
+                      <div key={feature.id} onClick={() => togglePerm(feature.id)} style={{
+                           padding: '12px', borderRadius: '10px', border: '1.2px solid var(--border-surface)',
+                           backgroundColor: selectedPerms.includes(feature.id) ? 'var(--brand-vivo-light)' : 'transparent',
+                           cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '12px',
+                           borderColor: selectedPerms.includes(feature.id) ? 'var(--brand-vivo)' : 'var(--border-surface)'
+                      }}>
                         <div style={{
                           width: '18px', height: '18px', borderRadius: '4px', border: '1.5px solid var(--brand-vivo)',
                           backgroundColor: selectedPerms.includes(feature.id) ? 'var(--brand-vivo)' : 'transparent',
-                          display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0
+                          display: 'flex', alignItems: 'center', justifyContent: 'center'
                         }}>
                           {selectedPerms.includes(feature.id) && <Check size={12} color="white" strokeWidth={3} />}
                         </div>
